@@ -190,6 +190,8 @@ class EditorViewModel @Inject constructor(
     val table = TableCommands(session)
     val headerFooter = HeaderFooterCommands(session)
     val objectCommands = ObjectCommands(session, viewModelScope)
+    val selectionCommands = SelectionCommands(session) { layoutCoordinator.currentPageModel() }
+    val pasteCommands = PasteCommands(session, clipboardGateway, editorPreferences)
 
     // Named to match the delegate field tests reflect on; shares the session's state.
     private val `documentElements$delegate` = session.documentElementsState
@@ -793,35 +795,13 @@ class EditorViewModel @Inject constructor(
     fun updateSectionHeader(index: Int, newText: String) =
         textEdits.updateSectionHeader(index, newText)
 
-    fun setActiveEditingElement(elementId: String?) {
-        if (_uiState.value.activeEditingElementId != elementId) {
-            _uiState.value = _uiState.value.copy(
-                activeEditingElementId = elementId,
-                activeSelection = null
-            )
-            refreshCharacterFormatState()
-            refreshListFormatState()
-            refreshParagraphFormatState()
-        }
-    }
+    fun setActiveEditingElement(elementId: String?) =
+        selectionCommands.setActiveEditingElement(elementId)
 
-    fun setActiveSelection(selection: DocumentSelection?) {
-        if (_uiState.value.activeSelection != selection) {
-            _uiState.value = _uiState.value.copy(activeSelection = selection)
-            refreshCharacterFormatState()
-            refreshListFormatState()
-            refreshParagraphFormatState()
-        }
-    }
+    fun setActiveSelection(selection: DocumentSelection?) =
+        selectionCommands.setActiveSelection(selection)
 
-    fun consumePendingFocus() {
-        if (_uiState.value.pendingFocusElementId != null) {
-            _uiState.value = _uiState.value.copy(
-                pendingFocusElementId = null,
-                pendingFocusOffset = 0
-            )
-        }
-    }
+    fun consumePendingFocus() = selectionCommands.consumePendingFocus()
 
     private fun canEditBlocks(): Boolean = session.canEditBlocks()
 
@@ -1120,85 +1100,33 @@ class EditorViewModel @Inject constructor(
         layoutCoordinator.currentPageModel()
 
     /** Plain text covered by [EditorUiState.activeSelection], or null. */
-    fun selectedPlainText(): String? =
-        SelectionSerializer.serialize(documentElements, _uiState.value.activeSelection)
-            ?.plainText
-            ?.ifEmpty { null }
+    fun selectedPlainText(): String? = selectionCommands.selectedPlainText()
 
     /**
      * Copies the active selection to the clipboard with formatting (WF-C14):
      * plain text plus an HTML representation via [ClipboardGateway].
      */
-    fun copySelection() {
-        val payload = SelectionSerializer.serialize(
-            documentElements, _uiState.value.activeSelection
-        ) ?: return
-        clipboardGateway.setSelection(payload)
-    }
+    fun copySelection() = selectionCommands.copySelection()
 
     /**
      * Cuts the active selection (WF-C15): rich copy followed by deletion
      * through [SelectionDeletePolicy]. Disabled in read-only mode.
      */
-    fun cutSelection() {
-        if (!canEditBlocks()) return
-        copySelection()
-        deleteActiveSelection()
-    }
+    fun cutSelection() = selectionCommands.cutSelection()
 
     /**
      * Expands the caret/selection to a granularity (WF-C12): word, sentence,
      * paragraph, current print page, or the whole document body.
      */
-    fun expandSelectionTo(granularity: SelectionGranularityPolicy.Granularity) {
-        if (_uiState.value.editorMode != EditorMode.EDIT || _uiState.value.isReadOnly) return
-        val selection = SelectionGranularityPolicy.expand(
-            elements = documentElements,
-            selection = _uiState.value.activeSelection,
-            fallbackElementId = _uiState.value.activeEditingElementId,
-            granularity = granularity,
-            page = if (granularity == SelectionGranularityPolicy.Granularity.PAGE) {
-                currentPageModel()
-            } else {
-                null
-            }
-        ) ?: return
-        setActiveSelection(selection)
-    }
+    fun expandSelectionTo(granularity: SelectionGranularityPolicy.Granularity) =
+        selectionCommands.expandSelectionTo(granularity)
 
     /** Removes the active selection and places the caret at the junction. */
-    fun deleteActiveSelection() {
-        if (!canEditBlocks()) return
-        val selection = _uiState.value.activeSelection?.takeUnless { it.collapsed }
-            ?: return
-        when (val result = SelectionDeletePolicy.delete(documentElements, selection)) {
-            is SelectionDeletePolicy.DeleteResult.Success -> {
-                val kind = result.elements.firstOrNull { it.id == result.caretElementId }
-                    .let { element ->
-                        if (element is DocumentElement.SectionHeader) {
-                            DocumentSelection.Kind.HEADING_TEXT
-                        } else {
-                            DocumentSelection.Kind.PARAGRAPH_TEXT
-                        }
-                    }
-                focusCaretAt(result.caretElementId, result.caretOffset, kind)
-                applyMutation(result.elements, "delete selection", refreshOutline = true)
-            }
-
-            SelectionDeletePolicy.DeleteResult.EmptySelection,
-            SelectionDeletePolicy.DeleteResult.Blocked -> {
-                collapseSelection(selection.elementId, selection.min, selection.kind)
-            }
-        }
-    }
+    fun deleteActiveSelection() = selectionCommands.deleteActiveSelection()
 
     // --- Paste (WF-C16/C17/C18) ---
 
-    /** Clipboard snapshot captured when the paste-options sheet opens. */
-    private var pendingPasteContent: ClipboardContent? = null
-
-    private val _showPasteOptions = MutableStateFlow(false)
-    val showPasteOptions: StateFlow<Boolean> = _showPasteOptions.asStateFlow()
+    val showPasteOptions: StateFlow<Boolean> = pasteCommands.showPasteOptions
 
     /**
      * Paste entry point (WF-C16/C18): reads the clipboard, picks a source
@@ -1206,142 +1134,18 @@ class EditorViewModel @Inject constructor(
      * opens the options sheet for rich content. Plain-only clipboards paste
      * directly as [PasteMode.PLAIN_TEXT].
      */
-    fun paste() {
-        if (!canEditBlocks()) return
-        val content = clipboardGateway.read() ?: return
-        pendingPasteContent = content
-        val preferred = editorPreferences?.preferredPasteMode
-            ?.let { runCatching { PasteMode.valueOf(it) }.getOrNull() }
-        val alwaysAsk = editorPreferences?.pasteAlwaysAsk == true
-        when (
-            val decision = PasteOptionsPolicy.decide(
-                hasRichContent = content.hasRichContent,
-                preferredMode = preferred,
-                alwaysAsk = alwaysAsk
-            )
-        ) {
-            is PasteOptionsPolicy.Decision.Direct -> pasteWithMode(content, decision.mode)
-            PasteOptionsPolicy.Decision.AskUser -> _showPasteOptions.value = true
-        }
-    }
+    fun paste() = pasteCommands.paste()
 
     /** Applies [mode] to the pending (or fresh) clipboard content. */
-    fun pasteWithMode(content: ClipboardContent, mode: PasteMode) {
-        if (!canEditBlocks()) return
-        pendingPasteContent = null
-        _showPasteOptions.value = false
-        viewModelScope.launch(Dispatchers.Default) {
-            val blocks = resolvePasteBlocks(content, mode)
-            withContext(Dispatchers.Main) { applyPasteBlocks(blocks) }
-        }
-    }
+    fun pasteWithMode(content: ClipboardContent, mode: PasteMode) =
+        pasteCommands.pasteWithMode(content, mode)
 
     /** Applies [mode] chosen in the paste-options sheet and remembers it. */
-    fun pasteOptionSelected(mode: PasteMode) {
-        val content = pendingPasteContent ?: return
-        editorPreferences?.preferredPasteMode = mode.name
-        pasteWithMode(content, mode)
-    }
+    fun pasteOptionSelected(mode: PasteMode) = pasteCommands.pasteOptionSelected(mode)
 
-    fun dismissPasteOptions() {
-        pendingPasteContent = null
-        _showPasteOptions.value = false
-    }
+    fun dismissPasteOptions() = pasteCommands.dismissPasteOptions()
 
-    fun setPreferredPasteMode(mode: PasteMode) {
-        editorPreferences?.preferredPasteMode = mode.name
-    }
-
-    private suspend fun resolvePasteBlocks(
-        content: ClipboardContent,
-        mode: PasteMode
-    ): List<PastePolicy.PasteBlock> {
-        var blocks = when (mode) {
-            PasteMode.PLAIN_TEXT -> PlainTextPastePolicy.toBlocks(content.plainText.orEmpty())
-            PasteMode.KEEP_SOURCE, PasteMode.MERGE_FORMATTING -> {
-                // TDoc-native payload wins: it round-trips every TextSpan field.
-                val native = SpanCodec.decode(content.tdocPayload)
-                if (native != null) {
-                    PastePolicy.blocksFromClipboard(native)
-                } else if (!content.html.isNullOrBlank()) {
-                    runCatching {
-                        val parsed = HtmlDocumentParser().parseBytes(content.html.toByteArray())
-                        PastePolicy.blocksFromElements(parsed.content)
-                    }.getOrElse {
-                        PlainTextPastePolicy.toBlocks(content.plainText.orEmpty())
-                    }
-                } else {
-                    PlainTextPastePolicy.toBlocks(content.plainText.orEmpty())
-                }
-            }
-        }
-        if (mode == PasteMode.MERGE_FORMATTING && blocks.isNotEmpty()) {
-            blocks = MergeFormatPolicy.mergeBlocks(blocks, destinationStyleAtCaret())
-        }
-        return blocks
-    }
-
-    /** Style at the caret used as the merge-formatting destination. */
-    private fun destinationStyleAtCaret(): com.tosin.docprocessor.data.parser.internal.models.TextSpan? {
-        val state = _uiState.value
-        val elementId = state.activeSelection?.elementId ?: state.activeEditingElementId
-        ?: return null
-        val element = documentElements.firstOrNull { it.id == elementId }
-            ?: return null
-        return when (element) {
-            is DocumentElement.Paragraph -> {
-                val offset = state.activeSelection
-                    ?.takeIf { it.elementId == elementId && it.collapsed }
-                    ?.min ?: TextSpanPolicy.length(element.spans)
-                TextSpanPolicy.spanAt(element.spans, offset)
-            }
-
-            else -> null
-        }
-    }
-
-    /**
-     * Applies resolved paste blocks at the caret/selection (WF-C16): an active
-     * selection is deleted first, then [PastePolicy.insertBlocks] performs the
-     * splice/split and the caret lands after the pasted content.
-     */
-    private fun applyPasteBlocks(blocks: List<PastePolicy.PasteBlock>) {
-        if (blocks.isEmpty()) return
-        val state = _uiState.value
-        var elementId = state.activeSelection?.elementId ?: state.activeEditingElementId
-        ?: return
-        var caretOffset = state.activeSelection
-            ?.takeIf { it.elementId == elementId && it.collapsed }
-            ?.min ?: run {
-            val el = documentElements.firstOrNull { it.id == elementId }
-            when (el) {
-                is DocumentElement.Paragraph -> TextSpanPolicy.length(el.spans)
-                is DocumentElement.SectionHeader -> el.text.length
-                else -> 0
-            }
-        }
-
-        // Replace an active selection first (delete-then-insert).
-        val selection = state.activeSelection
-        if (selection != null && selection.elementId == elementId && !selection.collapsed) {
-            when (val result = SelectionDeletePolicy.delete(documentElements, selection)) {
-                is SelectionDeletePolicy.DeleteResult.Success -> {
-                    applyMutation(result.elements, "delete for paste", refreshOutline = true)
-                    elementId = result.caretElementId
-                    caretOffset = result.caretOffset
-                }
-
-                else -> {
-                    caretOffset = selection.min.coerceAtLeast(0)
-                }
-            }
-        }
-
-        val result = PastePolicy.insertBlocks(documentElements, elementId, caretOffset, blocks)
-            ?: return
-        applyMutation(result.elements, "paste", refreshOutline = true)
-        focusCaretAt(result.caretElementId, result.caretOffset, result.caretKind)
-    }
+    fun setPreferredPasteMode(mode: PasteMode) = pasteCommands.setPreferredPasteMode(mode)
 
     // --- Table cell editing (WF-C23) ---
 
@@ -1551,41 +1355,9 @@ class EditorViewModel @Inject constructor(
      * text-bearing element becomes a [DocumentSelection.Parts] (or a single
      * [DocumentSelection.Range] for one-block documents).
      */
-    fun requestSelectAll() {
-        if (_uiState.value.editorMode != EditorMode.EDIT || _uiState.value.isReadOnly) return
-        val selection = SelectionGranularityPolicy.all(documentElements) ?: return
-        setActiveSelection(selection)
-    }
+    fun requestSelectAll() = selectionCommands.requestSelectAll()
 
-    fun consumeSelectAllRequest() {
-        if (_uiState.value.pendingSelectAllElementId != null) {
-            _uiState.value = _uiState.value.copy(pendingSelectAllElementId = null)
-        }
-    }
-
-    private fun collapseSelection(
-        elementId: String,
-        offset: Int,
-        kind: DocumentSelection.Kind
-    ) {
-        _uiState.value = _uiState.value.copy(
-            activeSelection = DocumentSelection(elementId, offset, offset, kind)
-        )
-    }
-
-    /** Places the caret at [contentOffset] inside [elementId] and focuses it. */
-    private fun focusCaretAt(
-        elementId: String,
-        contentOffset: Int,
-        kind: DocumentSelection.Kind
-    ) {
-        _uiState.value = _uiState.value.copy(
-            activeEditingElementId = elementId,
-            activeSelection = DocumentSelection(elementId, contentOffset, contentOffset, kind),
-            pendingFocusElementId = elementId,
-            pendingFocusOffset = contentOffset
-        )
-    }
+    fun consumeSelectAllRequest() = selectionCommands.consumeSelectAllRequest()
 
     fun setZoomScale(scale: Float) {
         val clamped = scale.coerceIn(0.5f, 2.5f)
