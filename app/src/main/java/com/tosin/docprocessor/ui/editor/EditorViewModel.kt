@@ -283,6 +283,7 @@ class EditorViewModel @Inject constructor(
             diagnosticsAndSecurity.recordNonFatal(stage, code, messageKey, failure)
         }
     )
+    val fileManipulation = FileManipulation(session, homePreferences)
     val diagnosticsAndSecurity = DiagnosticsAndSecurity(session)
     val printExport = PrintExport(
         session = session,
@@ -615,31 +616,15 @@ class EditorViewModel @Inject constructor(
 
     // --- Document comparison (WF-B23) ---
 
-    private val _comparison = MutableStateFlow<DocumentDiffPolicy.ComparisonResult?>(null)
-    private val _comparisonName = MutableStateFlow<String?>(null)
-    val comparison = _comparison.asStateFlow()
-    val comparisonName = _comparisonName.asStateFlow()
+    private val _comparison = fileManipulation.comparison
+    private val _comparisonName = fileManipulation.comparisonName
+    val comparison = fileManipulation.comparison
+    val comparisonName = fileManipulation.comparisonName
 
     /** Loads [uri] and diffs it against the open document's body content. */
-    fun compareWithDocument(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val other = documentRepository.readDocumentFromUri(uri)
-                val result = DocumentDiffPolicy.compare(documentElements, other.content)
-                val name = runCatching { documentRepository.getFileName(uri) }
-                    .getOrNull() ?: uri.lastPathSegment.orEmpty()
-                _comparisonName.value = name
-                _comparison.value = result
-            } catch (e: Exception) {
-                session.emit("Compare failed: ${e.localizedMessage}")
-            }
-        }
-    }
+    fun compareWithDocument(uri: Uri) = fileManipulation.compareWithDocument(uri)
 
-    fun clearComparison() {
-        _comparison.value = null
-        _comparisonName.value = null
-    }
+    fun clearComparison() = fileManipulation.clearComparison()
 
     fun onPrintPageChanged(currentPage: Int, pageCount: Int) =
         printExport.onPrintPageChanged(currentPage, pageCount)
@@ -1266,190 +1251,29 @@ class EditorViewModel @Inject constructor(
      */
     fun saveAs(uri: Uri, target: DocumentOutputTarget?) = documentSaveAs.saveAs(uri, target)
 
-    fun renameCurrentDocument(newName: String) {
-        val uri = currentUri ?: run {
-            session.emit("No document to rename.")
-            return
-        }
-        when (val result = RenameDocumentPolicy.validateFileName(newName)) {
-            is RenameResult.Error -> {
-                session.emit(result.message)
-                return
-            }
-
-            is RenameResult.Success -> renameTo(uri, result.name)
-        }
-    }
-
-    private fun renameTo(uri: Uri, newName: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val newUri = documentRepository.renameDocument(uri, newName)
-                applyUriChange(uri, newUri)
-                session.emit("Renamed to ${documentRepository.getFileName(newUri)}")
-            } catch (e: Exception) {
-                session.emit("Rename failed: ${e.localizedMessage}")
-            }
-        }
-    }
+    /**
+     * Rename the open document through SAF (WF-A21). Recents, the starred set
+     * and the editor's own URI all move to the provider-returned URI.
+     */
+    fun renameCurrentDocument(newName: String) = fileManipulation.renameCurrentDocument(newName)
 
     /** Move the open document into a SAF tree picked via OpenDocumentTree (WF-A23). */
-    fun moveCurrentDocument(destinationTreeUri: Uri) {
-        val uri = currentUri ?: run {
-            session.emit("No document to move.")
-            return
-        }
-        when (val result = MoveDocumentPolicy.validateMove(uri.toString(), destinationTreeUri.toString())) {
-            is MoveResult.Error -> {
-                session.emit(result.message)
-                return
-            }
-
-            MoveResult.Success -> moveTo(uri, destinationTreeUri)
-        }
-    }
-
-    private fun moveTo(uri: Uri, destinationTreeUri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val newUri = documentRepository.moveDocument(uri, destinationTreeUri)
-                applyUriChange(uri, newUri)
-                session.emit("Moved to ${documentRepository.getFileName(newUri)}")
-            } catch (e: Exception) {
-                session.emit("Move failed: ${e.localizedMessage}")
-            }
-        }
-    }
+    fun moveCurrentDocument(destinationTreeUri: Uri) =
+        fileManipulation.moveCurrentDocument(destinationTreeUri)
 
     /**
      * Byte-copy the open document to [destUri] (WF-A22). The editor stays on
      * the original; the copy is added to recents.
      */
-    fun copyCurrentDocument(destUri: Uri) {
-        val uri = currentUri ?: run {
-            session.emit("No document to copy.")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                documentRepository.copyDocument(uri, destUri)
-                val fileName = documentRepository.getFileName(destUri)
-                recentFileDao.insertFile(
-                    RecentFile(
-                        uri = destUri.toString(),
-                        fileName = fileName,
-                        mimeType = documentRepository.getMimeType(destUri)
-                            ?: MimeTypes.fromExtension(fileName.substringAfterLast('.', "")).orEmpty(),
-                        fileSize = documentRepository.getFileSize(destUri)
-                    )
-                )
-                session.emit("Copy created: $fileName")
-            } catch (e: Exception) {
-                session.emit("Copy failed: ${e.localizedMessage}")
-            }
-        }
-    }
+    fun copyCurrentDocument(destUri: Uri) = fileManipulation.copyCurrentDocument(destUri)
 
     /**
      * Export the open document into a SAF tree (WF-A24). [choice]
      * SAME_FORMAT streams bytes verbatim; explicit targets re-encode through
      * the matching writer. The editor stays on the original document.
      */
-    fun exportCurrentDocument(treeUri: Uri, choice: ExportDocumentPolicy.ExportChoice) {
-        val uri = currentUri ?: run {
-            session.emit("No document to export.")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val target = choice.toTarget()
-                val sourceName = documentRepository.getFileName(uri)
-                val destName = ExportDocumentPolicy.suggestExportName(sourceName, target)
-                val destMime = target?.mimeType
-                    ?: documentRepository.getMimeType(uri)
-                    ?: MimeTypes.fromExtension(sourceName.substringAfterLast('.', ""))
-                    ?: MimeTypes.DOCX
-                val destUri = documentRepository.createDocumentInTree(treeUri, destName, destMime)
-                    ?: throw IllegalStateException("Could not create \"$destName\" in the selected folder")
-                if (ExportDocumentPolicy.shouldByteCopy(choice)) {
-                    documentRepository.copyDocument(uri, destUri)
-                } else {
-                    val exportDocument = exportAdapter.adapt(documentElements, parsedDocument)
-                    documentRepository.saveDocumentToUri(destUri, exportDocument)
-                }
-                val fileName = documentRepository.getFileName(destUri).ifBlank { destName }
-                recentFileDao.insertFile(
-                    RecentFile(
-                        uri = destUri.toString(),
-                        fileName = fileName,
-                        mimeType = documentRepository.getMimeType(destUri) ?: destMime,
-                        fileSize = documentRepository.getFileSize(destUri)
-                    )
-                )
-                session.emit("Exported: $fileName")
-            } catch (e: Exception) {
-                session.emit("Export failed: ${e.localizedMessage}")
-            }
-        }
-    }
-
-    /** Shared post-rename/move bookkeeping: editor URI, recents row, star. */
-    private suspend fun applyUriChange(oldUri: Uri, newUri: Uri) {
-        val fileName = documentRepository.getFileName(newUri)
-        val mimeType = documentRepository.getMimeType(newUri)
-            ?: mimeTypeFor(parsedDocument.sourceFormat)
-        recentFileDao.updateFile(
-            oldUri.toString(),
-            RecentFile(
-                uri = newUri.toString(),
-                fileName = fileName.ifBlank { oldUri.lastPathSegment.orEmpty() },
-                mimeType = mimeType,
-                fileSize = documentRepository.getFileSize(newUri)
-            )
-        )
-        homePreferences.starredUris = StarredDocumentPolicy.replaceStarredUri(
-            homePreferences.starredUris, oldUri.toString(), newUri.toString()
-        )
-        withContext(Dispatchers.Main) {
-            currentUri = newUri
-            currentDocumentUri.value = newUri
-            val renamed = (_currentDocument.value ?: DocumentData())
-                .copy(filename = fileName.ifBlank { _currentDocument.value?.filename.orEmpty() })
-            _currentDocument.value = renamed
-            _uiState.value = _uiState.value.copy(documentData = renamed)
-        }
-    }
-
-    /**
-     * WF-U14: records only stable identifiers. Free-form exception messages,
-     * URIs and document text are never copied into a diagnostic report.
-     */
-    private fun recordNonFatal(
-        stage: DiagnosticEvent.Stage,
-        code: String,
-        messageKey: String,
-        stackTrace: String = "",
-        extra: Map<String, String> = emptyMap()
-    ) = diagnosticsAndSecurity.recordNonFatal(stage, code, messageKey, stackTrace, extra)
-
-    private fun recordNonFatal(
-        stage: DiagnosticEvent.Stage,
-        code: String,
-        messageKey: String,
-        failure: Throwable
-    ) = diagnosticsAndSecurity.recordNonFatal(stage, code, messageKey, failure)
-
-
-    private fun mimeTypeFor(sourceFormat: SourceFormat): String = when (sourceFormat) {
-        SourceFormat.DOCX -> MimeTypes.DOCX
-        SourceFormat.ODT -> MimeTypes.ODT
-        SourceFormat.DOC -> MimeTypes.DOC
-        SourceFormat.PDF -> MimeTypes.PDF
-        SourceFormat.RTF -> MimeTypes.RTF
-        SourceFormat.HTML -> MimeTypes.HTML
-        SourceFormat.TXT -> MimeTypes.PLAIN_TEXT
-        SourceFormat.UNKNOWN -> ""
-    }
+    fun exportCurrentDocument(treeUri: Uri, choice: ExportDocumentPolicy.ExportChoice) =
+        fileManipulation.exportCurrentDocument(treeUri, choice)
 
     private companion object {
         const val READ_ONLY_MESSAGE = "This document is read-only and cannot be edited."
