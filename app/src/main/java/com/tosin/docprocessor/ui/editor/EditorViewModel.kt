@@ -270,6 +270,22 @@ class EditorViewModel @Inject constructor(
         }
     }
 
+    val diagnosticsAndSecurity = DiagnosticsAndSecurity(session)
+    val printExport = PrintExport(
+        session = session,
+        repository = documentRepository,
+        context = androidContext,
+        scope = viewModelScope,
+        snapshotPages = { layoutCoordinator.snapshotPages },
+        pagesForDimensions = { data, dimensions -> layoutCoordinator.pagesForDimensions(data, dimensions) },
+        dimensionsFor = { data -> layoutCoordinator.dimensionsFor(data) },
+        layoutIsDarkMode = { layoutCoordinator.layoutIsDarkMode },
+        onDiagnostic = { diagnostic -> diagnosticsAndSecurity.recordRendererDiagnostic(diagnostic) },
+        onNonFatal = { stage, code, messageKey, failure ->
+            diagnosticsAndSecurity.recordNonFatal(stage, code, messageKey, failure)
+        }
+    )
+
     /** Heavy page snapshots kept outside [uiState] for page selection/rendering. */
     val layoutPages: StateFlow<List<PageModel>> = layoutCoordinator.layoutPages
 
@@ -612,16 +628,8 @@ class EditorViewModel @Inject constructor(
         _comparisonName.value = null
     }
 
-    fun onPrintPageChanged(currentPage: Int, pageCount: Int) {
-        val safePageCount = pageCount.coerceAtLeast(1)
-        val pageLayout = PageLayoutState(
-            pageCount = safePageCount,
-            currentPage = currentPage.coerceIn(1, safePageCount)
-        )
-        if (_uiState.value.pageLayout != pageLayout) {
-            _uiState.value = _uiState.value.copy(pageLayout = pageLayout)
-        }
-    }
+    fun onPrintPageChanged(currentPage: Int, pageCount: Int) =
+        printExport.onPrintPageChanged(currentPage, pageCount)
 
     fun toggleEditorMode() {
         val state = _uiState.value
@@ -753,25 +761,8 @@ class EditorViewModel @Inject constructor(
     }
 
     /** WF-U6/U2/U14: surfaces bounded image-decode degradation in the diagnostics pane. */
-    fun recordRendererDiagnostic(diagnostic: ParseDiagnostic) {
-        if (diagnostic.severity == ParseDiagnostic.Severity.ERROR) {
-            recordNonFatal(
-                stage = DiagnosticEvent.Stage.RENDER,
-                code = diagnostic.code?.name ?: "RENDER_UNCLASSIFIED_ERROR",
-                messageKey = "render.diagnostic.error"
-            )
-        }
-        val current = _diagnostics.value
-        val duplicate = current.any { existing ->
-            existing.code == diagnostic.code &&
-                    existing.construct == diagnostic.construct &&
-                    existing.message == diagnostic.message
-        }
-        if (duplicate) return
-        val updated = (current + diagnostic).takeLast(MAX_RENDERER_DIAGNOSTICS)
-        _diagnostics.value = updated
-        _uiState.value = _uiState.value.copy(diagnostics = DiagnosticsSummary.from(updated))
-    }
+    fun recordRendererDiagnostic(diagnostic: ParseDiagnostic) =
+        diagnosticsAndSecurity.recordRendererDiagnostic(diagnostic)
 
     fun closeDocument() {
         imageLoader?.clearNow()
@@ -864,31 +855,27 @@ class EditorViewModel @Inject constructor(
     }
 
     /** Print scaling percent for the print preview (WF-J16); null = 100%. */
-    var printScalePercent by mutableStateOf<Int?>(null)
-        private set
+    var printScalePercent: Int?
+        get() = printExport.printScalePercent
+        private set(value) { printExport.printScalePercent = value }
 
-    fun updatePrintScale(percent: Int?) {
-        printScalePercent = percent?.coerceIn(10, 400)
-        currentUri?.let { homePreferences.setPrintScalePercent(it.toString(), printScalePercent) }
-    }
+    fun updatePrintScale(percent: Int?) = printExport.updatePrintScale(percent)
 
     // WF-S10: print settings (paper size, orientation, margins, scale, range).
     // Copies/duplex are advisory — the system print dialog owns them.
-    var printSettings by mutableStateOf(PrintSettings())
-        private set
+    var printSettings: PrintSettings
+        get() = printExport.printSettings
+        private set(value) { printExport.printSettings = value }
 
-    fun updatePrintSettings(settings: PrintSettings) {
-        printSettings = settings
-    }
+    fun updatePrintSettings(settings: PrintSettings) = printExport.updatePrintSettings(settings)
 
     // WF-S11/S12: PDF export options (geometry, headers/footers, image
     // quality, page range, archival mode).
-    var pdfExportOptions by mutableStateOf(PdfExportOptions())
-        private set
+    var pdfExportOptions: PdfExportOptions
+        get() = printExport.pdfExportOptions
+        private set(value) { printExport.pdfExportOptions = value }
 
-    fun updatePdfExportOptions(options: PdfExportOptions) {
-        pdfExportOptions = options
-    }
+    fun updatePdfExportOptions(options: PdfExportOptions) = printExport.updatePdfExportOptions(options)
 
     /**
      * Paginates [data] with an explicit [dimensions] override for export/print
@@ -903,16 +890,10 @@ class EditorViewModel @Inject constructor(
     private val layoutIsDarkMode: Boolean
         get() = layoutCoordinator.layoutIsDarkMode
 
-    private fun currentDocumentData(): DocumentData = DocumentData(
-        id = _currentDocument.value?.id.orEmpty(),
-        filename = _currentDocument.value?.filename.orEmpty(),
-        content = documentElements,
-        format = _currentDocument.value?.format.orEmpty()
-    )
+    private fun currentDocumentData(): DocumentData = printExport.currentDocumentData()
 
     /** Current preview page as a 0-based index for "current" page ranges. */
-    private fun currentPageIndexZeroBased(): Int =
-        (_uiState.value.pageLayout.currentPage - 1).coerceAtLeast(0)
+    private fun currentPageIndexZeroBased(): Int = printExport.currentPageIndexZeroBased()
 
     /**
      * Sends the document to the system print service (WF-S8/S10/S14). When
@@ -920,137 +901,14 @@ class EditorViewModel @Inject constructor(
      * job; a page range selects a subset while preserving original page
      * numbers inside headers/footers.
      */
-    fun printCurrentDocument() {
-        if (layoutCoordinator.snapshotPages.isEmpty()) {
-            session.emit("Nothing to print yet — the document is still laying out.")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            PrintSettingsResolver.validate(printSettings).firstOrNull()?.let { problem ->
-                session.emit(problem)
-                return@launch
-            }
-            try {
-                val data = currentDocumentData()
-                val baseDimensions = dimensionsFor(data)
-                val pages = if (PrintSettingsResolver.requiresRepagination(printSettings, baseDimensions)) {
-                    pagesForDimensions(
-                        data,
-                        PrintSettingsResolver.effectiveDimensions(printSettings, baseDimensions)
-                    )
-                } else {
-                    layoutCoordinator.snapshotPages
-                }
-                if (pages.isEmpty()) {
-                    session.emit("Nothing to print — the selected settings produced no pages.")
-                    return@launch
-                }
-                val selected = PageSelectionPolicy.selectBySpec(
-                    pages, printSettings.pageRange, currentPageIndexZeroBased()
-                ).getOrElse { failure ->
-                    session.emit(failure.message ?: "Invalid page range.")
-                    return@launch
-                }
-                val context = androidContext.value ?: return@launch
-                val jobName = _currentDocument.value?.filename?.ifBlank { null } ?: "document"
-                PrintHelper(context).printDocument(
-                    jobName = jobName,
-                    pages = selected,
-                    settings = printSettings,
-                    isDarkMode = layoutIsDarkMode
-                )
-            } catch (e: Exception) {
-                session.emit("Print failed: ${e.localizedMessage}")
-            }
-        }
-    }
+    fun printCurrentDocument() = printExport.printCurrentDocument()
 
     /**
      * Exports the document to a PDF file (WF-S3/S11/S12/S14). Geometry options
      * trigger a dedicated re-pagination pass; headers/footers, image quality
      * and page range are applied to the resulting page list.
      */
-    fun exportPdf(uri: Uri) {
-        if (layoutCoordinator.snapshotPages.isEmpty()) {
-            session.emit("Nothing to export yet — the document is still laying out.")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            val context = androidContext.value
-            if (context == null) {
-                session.emit("PDF export is unavailable in this environment.")
-                return@launch
-            }
-            PdfExportOptionsResolver.validate(pdfExportOptions).firstOrNull()?.let { problem ->
-                session.emit(problem)
-                return@launch
-            }
-            try {
-                _uiState.value = _uiState.value.copy(isSaving = true, errorMessage = null)
-                val data = currentDocumentData()
-                val baseDimensions = dimensionsFor(data)
-                val allPages = if (PdfExportOptionsResolver.requiresRepagination(pdfExportOptions, baseDimensions)) {
-                    pagesForDimensions(
-                        data,
-                        PdfExportOptionsResolver.effectiveDimensions(pdfExportOptions, baseDimensions)
-                    )
-                } else {
-                    layoutCoordinator.snapshotPages
-                }
-                if (allPages.isEmpty()) {
-                    session.emit("Nothing to export — the selected options produced no pages.")
-                    return@launch
-                }
-                val pages = PageSelectionPolicy.selectBySpec(
-                    allPages, pdfExportOptions.pageRange, currentPageIndexZeroBased()
-                ).getOrElse { failure ->
-                    session.emit(failure.message ?: "Invalid page range.")
-                    return@launch
-                }
-                val loader = DocumentImageLoaders.forContext(context)
-                val unitConverter = com.tosin.docprocessor.domain.pagination.UnitConverter(context)
-                val exporter = com.tosin.docprocessor.ui.print.PdfExporter(
-                    context,
-                    unitConverter,
-                    com.tosin.docprocessor.core.rendering.PrintElementRenderer(
-                        unitConverter = unitConverter,
-                        imageDecoder = ImageSourceDecoder(context, loader),
-                        imageLoader = loader,
-                        onDiagnostic = ::recordRendererDiagnostic
-                    )
-                )
-                // WF-S12: archival mode is best-effort only — consistent light
-                // output is the one archival-friendly choice we control.
-                val archival = pdfExportOptions.archivalMode ==
-                        com.tosin.docprocessor.domain.export.pdf.PdfArchivalMode.BEST_EFFORT_ARCHIVAL
-                val result = exporter.exportToUri(
-                    pages, uri,
-                    documentName = _currentDocument.value?.filename.orEmpty(),
-                    isDarkMode = layoutIsDarkMode && !archival,
-                    options = pdfExportOptions
-                )
-                result.fold(
-                    onSuccess = {
-                        val name = documentRepository.getFileName(uri).ifBlank { "document.pdf" }
-                        session.emit("Exported PDF: $name")
-                    },
-                    onFailure = { throw it }
-                )
-            } catch (e: Exception) {
-                recordNonFatal(
-                    stage = DiagnosticEvent.Stage.EXPORT,
-                    code = "PDF_EXPORT_FAILED",
-                    messageKey = "export.pdf.failed",
-                    failure = e
-                )
-                val message = e.localizedMessage ?: "Unable to export PDF"
-                _uiState.value = _uiState.value.copy(errorMessage = message)
-                session.emit("PDF export failed: $message")
-            } finally {
-                _uiState.value = _uiState.value.copy(isSaving = false)
-            }
-        }
-    }
+    fun exportPdf(uri: Uri) = printExport.exportPdf(uri)
 
     /** Local predicate kept private so ViewModel does not depend on a layout package. */
     private object MobileContentPolicyLike {
@@ -1409,39 +1267,17 @@ class EditorViewModel @Inject constructor(
     // ---- WF-R4/R5/R8: document security actions ----
 
     /** WF-R5: mark/unmark the document as final (persisted in settings). */
-    fun setMarkedAsFinal(marked: Boolean) {
-        parsedDocument = parsedDocument.copy(
-            settings = parsedDocument.settings.copy(markedAsFinal = marked)
-        )
-        _uiState.value = _uiState.value.copy(
-            isMarkedAsFinal = marked,
-            finalEditAnyway = false
-        )
-        syncDocumentState(hasUnsavedChanges = true)
-    }
+    fun setMarkedAsFinal(marked: Boolean) = diagnosticsAndSecurity.setMarkedAsFinal(marked)
 
     /** WF-R5: session-scoped "Edit Anyway" for a marked-as-final document. */
-    fun editAnywayFromFinal() {
-        _uiState.value = _uiState.value.copy(finalEditAnyway = true)
-    }
+    fun editAnywayFromFinal() = diagnosticsAndSecurity.editAnywayFromFinal()
 
     /** WF-R4: set/clear the read-only recommendation flag. */
-    fun setReadOnlyRecommendation(recommended: Boolean) {
-        parsedDocument = parsedDocument.copy(
-            settings = parsedDocument.settings.copy(readOnlyRecommended = recommended)
-        )
-        _uiState.value = _uiState.value.copy(isReadOnlyRecommended = recommended)
-        syncDocumentState(hasUnsavedChanges = true)
-    }
+    fun setReadOnlyRecommendation(recommended: Boolean) =
+        diagnosticsAndSecurity.setReadOnlyRecommendation(recommended)
 
     /** WF-R8: run the document inspector and expose findings. */
-    fun runDocumentInspection() {
-        val report = com.tosin.docprocessor.domain.security.inspection.DocumentInspector.inspect(parsedDocument)
-        _uiState.value = _uiState.value.copy(
-            securityWarnings = report.findings.map { "${it.category}: ${it.description}" }
-        )
-        session.emit("Inspection found ${report.totalFindings} item(s)")
-    }
+    fun runDocumentInspection() = diagnosticsAndSecurity.runDocumentInspection()
 
     /**
      * Adapts [content] back to a [ParsedDocument] and writes it to [uri],
@@ -2009,36 +1845,14 @@ class EditorViewModel @Inject constructor(
         messageKey: String,
         stackTrace: String = "",
         extra: Map<String, String> = emptyMap()
-    ): Unit {
-        runCatching {
-            crashReporter.recordNonFatal(
-                DiagnosticEvent(
-                    kind = DiagnosticEvent.Kind.NON_FATAL,
-                    code = code,
-                    stage = stage,
-                    messageKey = messageKey,
-                    stackTrace = stackTrace,
-                    timestamp = System.currentTimeMillis(),
-                    appVersion = "unknown",
-                    extra = extra
-                )
-            )
-        }
-    }
+    ) = diagnosticsAndSecurity.recordNonFatal(stage, code, messageKey, stackTrace, extra)
 
     private fun recordNonFatal(
         stage: DiagnosticEvent.Stage,
         code: String,
         messageKey: String,
         failure: Throwable
-    ) {
-        recordNonFatal(
-            stage = stage,
-            code = code,
-            messageKey = messageKey,
-            stackTrace = runCatching { failure.stackTraceToString() }.getOrDefault(failure.toString())
-        )
-    }
+    ) = diagnosticsAndSecurity.recordNonFatal(stage, code, messageKey, failure)
 
     private fun mimeTypeFor(sourceFormat: SourceFormat): String = when (sourceFormat) {
         SourceFormat.DOCX -> MimeTypes.DOCX
