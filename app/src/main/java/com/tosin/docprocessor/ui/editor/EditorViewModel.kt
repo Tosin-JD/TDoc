@@ -187,6 +187,9 @@ class EditorViewModel @Inject constructor(
 
     val characterFormat = CharacterFormatCommands(session, editorPreferences)
     val paragraphAndListFormat = ParagraphAndListFormatCommands(session)
+    val table = TableCommands(session)
+    val headerFooter = HeaderFooterCommands(session)
+    val objectCommands = ObjectCommands(session, viewModelScope)
 
     // Named to match the delegate field tests reflect on; shares the session's state.
     private val `documentElements$delegate` = session.documentElementsState
@@ -482,233 +485,67 @@ class EditorViewModel @Inject constructor(
     }
 
     /** Inserts a new editable table at the active selection / caret (WF-H11). */
-    fun insertTable(rowCount: Int = 2, columnCount: Int = 2, headerRow: Boolean = false) {
-        if (!canEditBlocks()) return
-        val elementId = _uiState.value.activeSelection?.elementId
-            ?: _uiState.value.activeEditingElementId
-            ?: return
-        val index = documentElements.indexOfFirst { it.id == elementId }
-        if (index < 0) return
-        val next = DocumentEditCommands.insertTable(
-            elements = documentElements,
-            afterIndex = index,
-            rowCount = rowCount,
-            columnCount = columnCount,
-            headerRow = headerRow
-        )
-        applyMutation(next, "insert table", refreshOutline = true)
-    }
+    fun insertTable(rowCount: Int = 2, columnCount: Int = 2, headerRow: Boolean = false) =
+        table.insertTable(rowCount, columnCount, headerRow)
 
     // --- Table structure edits (WF-H12) -------------------------------------
 
-    /** Grid coordinates of the cell the user last interacted with, if any. */
-    var activeTableCell: Pair<Int, Int>? = null
-        private set
+    val activeTableCell: Pair<Int, Int>?
+        get() = table.activeTableCell
 
-    fun setActiveTableCell(row: Int, col: Int) {
-        activeTableCell = row to col
-    }
+    fun setActiveTableCell(row: Int, col: Int) = table.setActiveTableCell(row, col)
 
-    private fun activeTableIndex(): Int? {
-        val cell = activeTableCell ?: return null
-        val index = documentElements.indexOfFirst { it is DocumentElement.Table }
-        return index.takeIf { it >= 0 && cell.first >= 0 }
-    }
+    fun insertTableRow(rowIndex: Int? = null, atBeginning: Boolean = false) =
+        table.insertTableRow(rowIndex, atBeginning)
 
-    fun insertTableRow(rowIndex: Int? = null, atBeginning: Boolean = false) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        val cell = activeTableCell
-        val at = rowIndex ?: cell?.first?.let { if (atBeginning) it else it + 1 }
-        ?: if (atBeginning) 0 else Int.MAX_VALUE
-        applyMutation(
-            DocumentEditCommands.insertTableRow(documentElements, index, at, atBeginning),
-            "insert table row",
-            refreshOutline = true
-        )
-    }
+    fun insertTableColumn(columnIndex: Int? = null, atBeginning: Boolean = false) =
+        table.insertTableColumn(columnIndex, atBeginning)
 
-    fun insertTableColumn(columnIndex: Int? = null, atBeginning: Boolean = false) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        val cell = activeTableCell
-        val at = columnIndex ?: cell?.second?.let { if (atBeginning) it else it + 1 }
-        applyMutation(
-            DocumentEditCommands.insertTableColumn(documentElements, index, at, atBeginning),
-            "insert table column",
-            refreshOutline = true
-        )
-    }
+    fun deleteTableRow(rowIndex: Int? = null) = table.deleteTableRow(rowIndex)
 
-    fun deleteTableRow(rowIndex: Int? = null) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        val row = rowIndex ?: activeTableCell?.first ?: return
-        applyMutation(
-            DocumentEditCommands.deleteTableRow(documentElements, index, row),
-            "delete table row",
-            refreshOutline = true
-        )
-    }
-
-    fun deleteTableColumn(columnIndex: Int? = null) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        val col = columnIndex ?: activeTableCell?.second ?: return
-        applyMutation(
-            DocumentEditCommands.deleteTableColumn(documentElements, index, col),
-            "delete table column",
-            refreshOutline = true
-        )
-    }
+    fun deleteTableColumn(columnIndex: Int? = null) = table.deleteTableColumn(columnIndex)
 
     // --- Merge / split (WF-H13) ------------------------------------------------
 
-    fun mergeCellsHorizontally(row: Int? = null, col: Int? = null) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        val (r, c) = activeTableCell ?: (row ?: 0) to (col ?: 0)
-        applyMutation(
-            DocumentEditCommands.mergeCellsHorizontally(documentElements, index, r, c),
-            "merge cells horizontally",
-            refreshOutline = true
-        )
-    }
+    fun mergeCellsHorizontally(row: Int? = null, col: Int? = null) =
+        table.mergeCellsHorizontally(row, col)
 
-    fun mergeCellsVertically(row: Int? = null, col: Int? = null) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        val (r, c) = activeTableCell ?: (row ?: 0) to (col ?: 0)
-        applyMutation(
-            DocumentEditCommands.mergeCellsVertically(documentElements, index, r, c),
-            "merge cells vertically",
-            refreshOutline = true
-        )
-    }
+    fun mergeCellsVertically(row: Int? = null, col: Int? = null) =
+        table.mergeCellsVertically(row, col)
 
-    fun splitCell(row: Int? = null, col: Int? = null) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        val (r, c) = activeTableCell ?: (row ?: 0) to (col ?: 0)
-        applyMutation(
-            DocumentEditCommands.splitCell(documentElements, index, r, c),
-            "split cell",
-            refreshOutline = true
-        )
-    }
+    fun splitCell(row: Int? = null, col: Int? = null) =
+        table.splitCell(row, col)
 
     /** Sorts the active table's body rows by [columnIndex] (WF-H15). */
-    fun sortTable(columnIndex: Int, ascending: Boolean) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        applyMutation(
-            DocumentEditCommands.sortTableRows(documentElements, index, columnIndex, ascending),
-            "sort table rows",
-            refreshOutline = true
-        )
-    }
+    fun sortTable(columnIndex: Int, ascending: Boolean) =
+        table.sortTable(columnIndex, ascending)
 
     // --- Cell / table alignment & wrap (WF-H16) ---------------------------------
 
-    private fun activeCellCoords(): Pair<Int, Int> =
-        activeTableCell ?: (0 to 0)
+    fun setTableCellAlignment(align: com.tosin.docprocessor.domain.document.model.style.TextAlignment) =
+        table.setTableCellAlignment(align)
 
-    fun setTableCellAlignment(
-        align: com.tosin.docprocessor.domain.document.model.style.TextAlignment
-    ) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        val (r, c) = activeCellCoords()
-        applyMutation(
-            DocumentEditCommands.setTableCellAlignment(documentElements, index, r, c, align),
-            "set cell alignment",
-            refreshOutline = true
-        )
-    }
+    fun setTableCellVerticalAlign(align: com.tosin.docprocessor.domain.document.model.style.VerticalCellAlign) =
+        table.setTableCellVerticalAlign(align)
 
-    fun setTableCellVerticalAlign(
-        align: com.tosin.docprocessor.domain.document.model.style.VerticalCellAlign
-    ) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        val (r, c) = activeCellCoords()
-        applyMutation(
-            DocumentEditCommands.setTableCellVerticalAlign(documentElements, index, r, c, align),
-            "set cell vertical alignment",
-            refreshOutline = true
-        )
-    }
+    fun setTableCellTextWrap(nowrap: Boolean) = table.setTableCellTextWrap(nowrap)
 
-    fun setTableCellTextWrap(nowrap: Boolean) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        val (r, c) = activeCellCoords()
-        applyMutation(
-            DocumentEditCommands.setTableCellTextWrap(documentElements, index, r, c, if (nowrap) "nowrap" else null),
-            "set cell text wrap",
-            refreshOutline = true
-        )
-    }
-
-    fun setTableAlignment(
-        align: com.tosin.docprocessor.domain.document.model.style.TextAlignment
-    ) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        applyMutation(
-            DocumentEditCommands.setTableAlignment(documentElements, index, align),
-            "set table alignment",
-            refreshOutline = true
-        )
-    }
+    fun setTableAlignment(align: com.tosin.docprocessor.domain.document.model.style.TextAlignment) =
+        table.setTableAlignment(align)
 
     // --- Anchor / position (WF-H17) ---------------------------------------------
 
-    fun setTableAnchorKind(
-        kind: com.tosin.docprocessor.domain.document.model.style.TableAnchorKind
-    ) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        applyMutation(
-            DocumentEditCommands.setTableAnchorKind(documentElements, index, kind),
-            "set table anchor",
-            refreshOutline = true
-        )
-    }
+    fun setTableAnchorKind(kind: com.tosin.docprocessor.domain.document.model.style.TableAnchorKind) =
+        table.setTableAnchorKind(kind)
 
-    fun setTableAnchorPosition(
-        position: com.tosin.docprocessor.domain.document.model.style.TablePosition
-    ) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        applyMutation(
-            DocumentEditCommands.setTableAnchorPosition(documentElements, index, position),
-            "set table position",
-            refreshOutline = true
-        )
-    }
+    fun setTableAnchorPosition(position: com.tosin.docprocessor.domain.document.model.style.TablePosition) =
+        table.setTableAnchorPosition(position)
 
     // --- Caption / description (WF-H18) ------------------------------------------
 
-    fun setTableCaption(caption: String?) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        applyMutation(
-            DocumentEditCommands.setTableCaption(documentElements, index, caption),
-            "set table caption",
-            refreshOutline = true
-        )
-    }
+    fun setTableCaption(caption: String?) = table.setTableCaption(caption)
 
-    fun setTableDescription(description: String?) {
-        if (!canEditBlocks()) return
-        val index = activeTableIndex() ?: return
-        applyMutation(
-            DocumentEditCommands.setTableDescription(documentElements, index, description),
-            "set table description",
-            refreshOutline = true
-        )
-    }
+    fun setTableDescription(description: String?) = table.setTableDescription(description)
 
     fun deleteDraftBlock(index: Int) =
         applyDraftMutation(
@@ -1751,27 +1588,8 @@ class EditorViewModel @Inject constructor(
      * `[row]`/`[col]` (WF-C23). Coordinates are grid columns as rendered —
      * merge spans are resolved by [TableCellEditPolicy].
      */
-    fun updateTableCell(tableId: String, row: Int, col: Int, newContent: AnnotatedString) {
-        if (!canEditBlocks()) return
-        val index = documentElements.indexOfFirst { it.id == tableId }
-        if (index < 0) return
-        val table = documentElements[index] as? DocumentElement.Table ?: return
-        val originalSpans = TableCellEditPolicy.spansForGridCell(table, row, col)
-            ?: return
-        val newSpans = AnnotatedStringMappers.toTextSpans(
-            annotatedString = newContent,
-            originalSpans = originalSpans.ifEmpty {
-                listOf(com.tosin.docprocessor.data.parser.internal.models.TextSpan(""))
-            }
-        )
-        val updated = TableCellEditPolicy.updateGridCellSpans(table, row, col, newSpans)
-            ?: return
-        if (updated == table) return
-        applyMutation(
-            documentElements.toMutableList().also { it[index] = updated },
-            "edit table cell"
-        )
-    }
+    fun updateTableCell(tableId: String, row: Int, col: Int, newContent: AnnotatedString) =
+        table.updateTableCell(tableId, row, col, newContent)
 
     // --- Header/footer editing (WF-C24) ---
 
@@ -1780,64 +1598,36 @@ class EditorViewModel @Inject constructor(
      * headers & footers sheet (WF-C24).
      */
     fun headerFooterStories(): List<HeaderFooterEditPolicy.StorySummary> =
-        HeaderFooterEditPolicy.storiesOf(documentElements)
+        headerFooter.headerFooterStories()
 
     /** Replaces a header/footer story's spans by story key (WF-C24/K4). */
     fun updateHeaderFooterSpans(
         key: HeaderFooterEditPolicy.StoryKey,
         newContent: AnnotatedString
-    ) {
-        if (!canEditBlocks()) return
-        val story = HeaderFooterEditPolicy.storiesOf(documentElements)
-            .firstOrNull { it.key == key } ?: return
-        val newSpans = AnnotatedStringMappers.toTextSpans(
-            annotatedString = newContent,
-            originalSpans = story.spans
-        )
-        val updated = HeaderFooterEditPolicy.updateStory(
-            documentElements, key, newSpans
-        )
-        applyMutation(updated, "edit header/footer")
-    }
+    ) = headerFooter.updateHeaderFooterSpans(key, newContent)
 
     /** Compatibility overload for callers that only know kind + variant. */
     fun updateHeaderFooterSpans(
         kind: com.tosin.docprocessor.data.parser.internal.models.HeaderFooterKind,
         variant: String,
         newContent: AnnotatedString
-    ) {
-        updateHeaderFooterSpans(
-            HeaderFooterEditPolicy.StoryKey(kind, variant), newContent
-        )
-    }
+    ) = headerFooter.updateHeaderFooterSpans(kind, variant, newContent)
 
     /** Creates a header/footer variant story, cloning the default (WF-K5/K6). */
-    fun addHeaderFooterStory(key: HeaderFooterEditPolicy.StoryKey) {
-        if (!canEditBlocks()) return
-        val updated = HeaderFooterEditPolicy.addStory(documentElements, key)
-        if (updated != documentElements) applyMutation(updated, "add header/footer")
-    }
+    fun addHeaderFooterStory(key: HeaderFooterEditPolicy.StoryKey) =
+        headerFooter.addHeaderFooterStory(key)
 
     /** Removes a header/footer story (WF-K4). */
-    fun removeHeaderFooterStory(key: HeaderFooterEditPolicy.StoryKey) {
-        if (!canEditBlocks()) return
-        val updated = HeaderFooterEditPolicy.removeStory(documentElements, key)
-        if (updated != documentElements) applyMutation(updated, "remove header/footer")
-    }
+    fun removeHeaderFooterStory(key: HeaderFooterEditPolicy.StoryKey) =
+        headerFooter.removeHeaderFooterStory(key)
 
     /** Links a section story to the previous section's story (WF-K7). */
-    fun linkHeaderFooterToPrevious(key: HeaderFooterEditPolicy.StoryKey) {
-        if (!canEditBlocks()) return
-        val updated = HeaderFooterEditPolicy.link(documentElements, key)
-        if (updated != documentElements) applyMutation(updated, "link header/footer")
-    }
+    fun linkHeaderFooterToPrevious(key: HeaderFooterEditPolicy.StoryKey) =
+        headerFooter.linkHeaderFooterToPrevious(key)
 
     /** Unlinks a section story, cloning inherited content (WF-K7). */
-    fun unlinkHeaderFooter(key: HeaderFooterEditPolicy.StoryKey) {
-        if (!canEditBlocks()) return
-        val updated = HeaderFooterEditPolicy.unlink(documentElements, key)
-        if (updated != documentElements) applyMutation(updated, "unlink header/footer")
-    }
+    fun unlinkHeaderFooter(key: HeaderFooterEditPolicy.StoryKey) =
+        headerFooter.unlinkHeaderFooter(key)
 
     /**
      * Inserts a real page field (PAGE/NUMPAGES/SECTION/SECTIONPAGES) into a
@@ -1845,146 +1635,47 @@ class EditorViewModel @Inject constructor(
      */
     fun insertHeaderFooterField(
         key: HeaderFooterEditPolicy.StoryKey,
-        kind: com.tosin.docprocessor.domain.editor
-        .HeaderFooterFieldInsertionPolicy.PageFieldKind,
+        kind: com.tosin.docprocessor.domain.editor.HeaderFooterFieldInsertionPolicy.PageFieldKind,
         offset: Int
-    ) {
-        if (!canEditBlocks()) return
-        val hf = documentElements.filterIsInstance<DocumentElement.HeaderFooter>()
-            .firstOrNull { element ->
-                val c = element.content
-                c.kind == key.kind && c.variant == key.variant &&
-                        (key.sectionIndex == null || c.sectionIndices.isEmpty() ||
-                                key.sectionIndex in c.sectionIndices)
-            } ?: return
-        val content = hf.content
-        val blocks = content.blocks.ifEmpty {
-            com.tosin.docprocessor.domain.editor
-                .HeaderFooterFieldInsertionPolicy.spansToBlocks(content.spans)
-        }
-        val (newBlocks, _) = com.tosin.docprocessor.domain.editor
-            .HeaderFooterFieldInsertionPolicy.insertFieldIntoBlocks(blocks, offset, kind)
-        // Refresh flat spans/text from the rich blocks so the editor and
-        // exporters see the inserted field's cached value (WF-K3/K12).
-        val newSpans = com.tosin.docprocessor.data.parser.common
-            .LegacyElementAdapter().storySpans(newBlocks)
-        val updated = HeaderFooterEditPolicy.updateStory(
-            documentElements, key, newSpans, newBlocks
-        )
-        if (updated != documentElements) applyMutation(updated, "insert header/footer field")
-    }
+    ) = headerFooter.insertHeaderFooterField(key, kind, offset)
 
     // --- Image metadata editing (WF-C25) ---
 
     /** Sets [editingImageId] so the properties sheet knows which image it edits. */
-    fun setEditingImage(imageId: String?) {
-        _uiState.value = _uiState.value.copy(editingImageId = imageId)
-    }
+    fun setEditingImage(imageId: String?) = objectCommands.setEditingImage(imageId)
 
     /** Updates an image's alt text and caption (WF-C25). */
-    fun updateImageMetadata(imageId: String, altText: String?, caption: String?) {
-        if (!canEditBlocks()) return
-        val updated = ImageMetadataPolicy.updateImage(
-            documentElements, imageId, altText, caption
-        )
-        if (updated == documentElements) return
-        applyMutation(updated, "edit image")
-    }
+    fun updateImageMetadata(imageId: String, altText: String?, caption: String?) =
+        objectCommands.updateImageMetadata(imageId, altText, caption)
 
     /**
      * Applies the complete picture properties sheet (WF-I10–I14) in one undo
      * step. Accepts both images and drawings as the target.
      */
-    fun updatePictureFormat(targetId: String, format: PictureFormat) {
-        if (!canEditBlocks()) return
-        val pictureUpdate = PictureEditPolicy.update(documentElements, targetId, format)
-        val updated = if (pictureUpdate === documentElements) {
-            ObjectEditPolicy.updateFrame(documentElements, targetId, format.toFrameStyle())
-        } else pictureUpdate
-        if (updated == documentElements) return
-        applyMutation(updated, "edit picture")
-    }
+    fun updatePictureFormat(targetId: String, format: PictureFormat) =
+        objectCommands.updatePictureFormat(targetId, format)
 
     /** Convenience handler for the toolbar's wrap-mode menu (WF-I10). */
-    fun setPictureWrap(targetId: String, wrapKind: PictureWrapKind) {
-        if (!canEditBlocks()) return
-        val updated = PictureEditPolicy.updateWrap(documentElements, targetId, wrapKind)
-        if (updated == documentElements) return
-        applyMutation(updated, "change picture wrap")
-    }
+    fun setPictureWrap(targetId: String, wrapKind: PictureWrapKind) =
+        objectCommands.setPictureWrap(targetId, wrapKind)
 
     /** Reads the current sheet values for one picture (image or drawing). */
-    fun pictureFormatFor(targetId: String): PictureFormat? = when (
-        val element = documentElements.firstOrNull { it.id == targetId }
-    ) {
-        is DocumentElement.Image -> PictureFormat.from(
-            element.frameStyle, element.altText, element.caption
-        )
-
-        is DocumentElement.Drawing -> PictureFormat.from(
-            element.info.frameStyle, element.info.altText, element.info.title
-        )
-
-        is DocumentElement.Shape -> PictureFormat.from(element.frameStyle, null, element.text)
-        is DocumentElement.TextBox -> PictureFormat.from(
-            element.frameStyle, null, element.spans.joinToString("") { it.text }
-        )
-
-        is DocumentElement.WordArt -> PictureFormat.from(element.frameStyle, null, element.text)
-        is DocumentElement.Chart -> PictureFormat.from(element.frameStyle, null, element.title)
-        is DocumentElement.SmartArt -> PictureFormat.from(element.frameStyle, null, "SmartArt")
-        is DocumentElement.Icon -> PictureFormat.from(element.frameStyle, null, element.iconName)
-        is DocumentElement.Equation -> PictureFormat.from(element.frameStyle, null, element.latex)
-        is DocumentElement.Media -> PictureFormat.from(element.frameStyle, null, element.caption)
-        is DocumentElement.EmbeddedObject -> PictureFormat.from(
-            element.frameStyle, null, element.info.description
-        )
-
-        else -> null
-    }
+    fun pictureFormatFor(targetId: String): PictureFormat? =
+        objectCommands.pictureFormatFor(targetId)
 
     // --- Object insertion and editing (WF-I5–I24) ----------------------------------------
 
     /** Inserts a new image at the active block (WF-I5). */
-    fun insertImage(sourceUri: String, altText: String? = null) {
-        if (!canEditBlocks()) return
-        val index = activeInsertionIndex() ?: documentElements.lastIndex
-        val element = DocumentElement.Image(
-            sourceUri = sourceUri,
-            altText = altText ?: "Picture",
-            frameStyle = defaultFrame()
-        )
-        applyMutation(
-            ObjectEditPolicy.insertAfter(documentElements, index, element),
-            "insert image"
-        )
-    }
+    fun insertImage(sourceUri: String, altText: String? = null) =
+        objectCommands.insertImage(sourceUri, altText)
 
     /** Replaces the source of the picture currently open in the properties sheet (WF-I6). */
-    fun replaceImage(sourceUri: String, targetId: String? = _uiState.value.editingImageId) {
-        if (!canEditBlocks() || targetId == null) return
-        val previousSource = (documentElements.firstOrNull { it.id == targetId } as? DocumentElement.Image)?.sourceUri
-        val updated = ObjectEditPolicy.replaceImageSource(documentElements, targetId, sourceUri)
-        if (updated == documentElements) return
-        previousSource?.let { source -> imageLoader?.evictNow(source) }
-        applyMutation(updated, "replace image")
-    }
+    fun replaceImage(sourceUri: String, targetId: String? = _uiState.value.editingImageId) =
+        objectCommands.replaceImage(sourceUri, targetId)
 
     /** Applies a new display size in points to any framed object (WF-I7). */
-    fun resizePicture(targetId: String, widthPoints: Double, heightPoints: Double) {
-        if (!canEditBlocks()) return
-        val current = frameFor(targetId) ?: return
-        val updated = ObjectEditPolicy.updateFrame(
-            documentElements,
-            targetId,
-            current.copy(
-                widthPoints = widthPoints.takeIf { it.isFinite() && it > 0.0 },
-                heightPoints = heightPoints.takeIf { it.isFinite() && it > 0.0 }
-            )
-        )
-        if (updated == documentElements) return
-        applyMutation(updated, "resize picture")
-    }
+    fun resizePicture(targetId: String, widthPoints: Double, heightPoints: Double) =
+        objectCommands.resizePicture(targetId, widthPoints, heightPoints)
 
     /** Updates crop insets or mirror flags through one mutation (WF-I8/I9). */
     fun setPictureGeometry(
@@ -1995,53 +1686,18 @@ class EditorViewModel @Inject constructor(
         cropBottom: Double? = null,
         flipHorizontal: Boolean? = null,
         flipVertical: Boolean? = null
-    ) {
-        if (!canEditBlocks()) return
-        val current = frameFor(targetId) ?: return
-        val updated = ObjectEditPolicy.updateFrame(
-            documentElements,
-            targetId,
-            current.copy(
-                cropLeft = cropLeft ?: current.cropLeft,
-                cropTop = cropTop ?: current.cropTop,
-                cropRight = cropRight ?: current.cropRight,
-                cropBottom = cropBottom ?: current.cropBottom,
-                flipHorizontal = flipHorizontal ?: current.flipHorizontal,
-                flipVertical = flipVertical ?: current.flipVertical
-            )
-        )
-        if (updated == documentElements) return
-        applyMutation(updated, "edit picture geometry")
-    }
+    ) = objectCommands.setPictureGeometry(targetId, cropLeft, cropTop, cropRight, cropBottom, flipHorizontal, flipVertical)
 
     /** Inserts one of the new object kinds at the active block. */
-    fun insertObject(kind: InsertObjectKind) {
-        if (!canEditBlocks()) return
-        val index = activeInsertionIndex() ?: documentElements.lastIndex
-        val frame = defaultFrame()
-        val element = createObject(kind, frame)
-
-        applyMutation(
-            ObjectEditPolicy.insertAfter(documentElements, index, element),
-            "insert ${ObjectEditPolicy.label(kind)}"
-        )
-    }
+    fun insertObject(kind: InsertObjectKind) = objectCommands.insertObject(kind)
 
     /** Edits rich text carried by shapes, text boxes and WordArt. */
-    fun updateObjectText(targetId: String, text: String) {
-        if (!canEditBlocks()) return
-        val updated = ObjectEditPolicy.updateText(documentElements, targetId, text)
-        if (updated == documentElements) return
-        applyMutation(updated, "edit object text")
-    }
+    fun updateObjectText(targetId: String, text: String) =
+        objectCommands.updateObjectText(targetId, text)
 
     /** Applies an authored frame to any framed object. */
-    fun updateObjectFrame(targetId: String, frameStyle: com.tosin.docprocessor.domain.document.model.style.FrameStyle) {
-        if (!canEditBlocks()) return
-        val updated = ObjectEditPolicy.updateFrame(documentElements, targetId, frameStyle)
-        if (updated == documentElements) return
-        applyMutation(updated, "edit object frame")
-    }
+    fun updateObjectFrame(targetId: String, frameStyle: com.tosin.docprocessor.domain.document.model.style.FrameStyle) =
+        objectCommands.updateObjectFrame(targetId, frameStyle)
 
     /** Replaces chart data in one mutation / undo step. */
     fun updateChartData(
@@ -2050,13 +1706,7 @@ class EditorViewModel @Inject constructor(
         title: String?,
         categories: List<String>,
         series: List<com.tosin.docprocessor.domain.document.model.ChartSeries>
-    ) {
-        if (!canEditBlocks()) return
-        applyMutation(
-            ObjectEditPolicy.updateChart(documentElements, targetId, chartType, title, categories, series),
-            "edit chart data"
-        )
-    }
+    ) = objectCommands.updateChartData(targetId, chartType, title, categories, series)
 
     /** Replaces SmartArt nodes/connectors in one mutation / undo step. */
     fun updateSmartArtData(
@@ -2064,141 +1714,49 @@ class EditorViewModel @Inject constructor(
         layout: String?,
         nodes: List<com.tosin.docprocessor.domain.document.model.DiagramNode>,
         connectors: List<com.tosin.docprocessor.domain.document.model.DiagramConnector>
-    ) {
-        if (!canEditBlocks()) return
-        applyMutation(
-            ObjectEditPolicy.updateSmartArt(documentElements, targetId, layout, nodes, connectors),
-            "edit diagram"
-        )
-    }
+    ) = objectCommands.updateSmartArtData(targetId, layout, nodes, connectors)
 
-    fun updateEquationData(targetId: String, latex: String?, omml: String?) {
-        updateEquationContent(targetId, linear = latex, latex = latex, omml = omml)
-    }
+    fun updateEquationData(targetId: String, latex: String?, omml: String?) =
+        objectCommands.updateEquationData(targetId, latex, omml)
 
     fun updateEquationContent(
         targetId: String,
         linear: String?,
         latex: String? = null,
         omml: String? = null
-    ) {
-        if (!canEditBlocks()) return
-        val normalizedLinear = linear?.trim()?.ifEmpty { null }
-        val resolvedLatex = latex?.trim()?.ifEmpty { null } ?: normalizedLinear
-        val resolvedOmml = omml?.trim()?.ifEmpty { null }
-        val updated = ObjectEditPolicy.updateEquation(
-            documentElements,
-            targetId = targetId,
-            latex = resolvedLatex,
-            omml = resolvedOmml,
-            linear = normalizedLinear ?: resolvedLatex
-        )
-        if (updated == documentElements) return
-        applyMutation(updated, "edit equation")
-    }
+    ) = objectCommands.updateEquationContent(targetId, linear, latex, omml)
 
     /** WF-P5: converts an equation toward linear or professional (AST-backed) form. */
     fun convertEquation(
         targetId: String,
         target: com.tosin.docprocessor.domain.equation.EquationConversionService.Target
-    ) {
-        val element = documentElements.filterIsInstance<DocumentElement.Equation>().firstOrNull { it.id == targetId }
-            ?: return
-        val content = com.tosin.docprocessor.domain.equation.EquationContent(
-            linear = element.linear, latex = element.latex, omml = element.omml
-        )
-        val (converted, diagnostics) = com.tosin.docprocessor.domain.equation.EquationConversionService.convert(
-            content,
-            target
-        )
-        viewModelScope.launch {
-            diagnostics.warnings.forEach { session.emit("Equation conversion: $it") }
-        }
-        updateEquationContent(
-            targetId,
-            linear = converted.linear,
-            latex = converted.latex,
-            omml = converted.omml
-        )
-    }
+    ) = objectCommands.convertEquation(targetId, target)
 
     /** WF-P5: re-derives linear/AST/latex representations from the best source. */
-    fun syncEquationRepresentations(targetId: String) {
-        val element = documentElements.filterIsInstance<DocumentElement.Equation>().firstOrNull { it.id == targetId }
-            ?: return
-        val content = com.tosin.docprocessor.domain.equation.EquationContent(
-            linear = element.linear, latex = element.latex, omml = element.omml
-        )
-        val (synced, diagnostics) = com.tosin.docprocessor.domain.equation.EquationConversionService.sync(content)
-        viewModelScope.launch {
-            diagnostics.warnings.forEach { session.emit("Equation sync: $it") }
-        }
-        updateEquationContent(
-            targetId,
-            linear = synced.linear,
-            latex = synced.latex,
-            omml = synced.omml
-        )
-    }
+    fun syncEquationRepresentations(targetId: String) =
+        objectCommands.syncEquationRepresentations(targetId)
 
     /** WF-P6: toggles equation numbering; auto-assigns an anchor for cross-references. */
-    fun toggleEquationNumbering(targetId: String) {
-        val element = documentElements.filterIsInstance<DocumentElement.Equation>().firstOrNull { it.id == targetId }
-            ?: return
-        applyMutation(
-            ObjectEditPolicy.setEquationNumbering(documentElements, targetId, numbered = !element.numbered),
-            "toggle equation numbering",
-            refreshOutline = false
-        )
-        renumberEquations()
-    }
+    fun toggleEquationNumbering(targetId: String) =
+        objectCommands.toggleEquationNumbering(targetId)
 
-    /** Recomputes displayed equation numbers after structural edits (WF-P6). */
-    private fun renumberEquations() {
-        val numbers = com.tosin.docprocessor.domain.equation.EquationNumberingPolicy.assign(documentElements)
-        val updated = ObjectEditPolicy.updateEquationNumbers(documentElements, numbers)
-        if (updated != documentElements) {
-            applyMutation(updated, "renumber equations", refreshOutline = false)
-        }
-    }
-
-    fun updateMediaData(targetId: String, sourceUri: String, mimeType: String?, caption: String?) {
-        if (!canEditBlocks()) return
-        applyMutation(
-            ObjectEditPolicy.updateMedia(documentElements, targetId, sourceUri, mimeType, caption),
-            "edit media"
-        )
-    }
+    fun updateMediaData(targetId: String, sourceUri: String, mimeType: String?, caption: String?) =
+        objectCommands.updateMediaData(targetId, sourceUri, mimeType, caption)
 
     /** Updates WordArt fill/outline styling (WF-O9). */
     fun updateWordArtStyle(
         targetId: String,
         textStyle: com.tosin.docprocessor.domain.document.model.style.TextStyle
-    ) {
-        if (!canEditBlocks()) return
-        applyMutation(
-            ObjectEditPolicy.updateWordArtStyle(documentElements, targetId, textStyle),
-            "edit wordart style"
-        )
-    }
+    ) = objectCommands.updateWordArtStyle(targetId, textStyle)
 
-    fun updateIconData(targetId: String, iconName: String, sourceUri: String?) {
-        if (!canEditBlocks()) return
-        applyMutation(
-            ObjectEditPolicy.updateIcon(documentElements, targetId, iconName, sourceUri),
-            "edit icon"
-        )
-    }
+    fun updateIconData(targetId: String, iconName: String, sourceUri: String?) =
+        objectCommands.updateIconData(targetId, iconName, sourceUri)
 
     /** Arms drag-to-create for a shape on the print canvas. */
-    fun prepareObjectInsertion(kind: InsertObjectKind) {
-        _uiState.value = _uiState.value.copy(pendingObjectKind = kind)
-    }
+    fun prepareObjectInsertion(kind: InsertObjectKind) =
+        objectCommands.prepareObjectInsertion(kind)
 
-    fun cancelObjectInsertion() {
-        if (_uiState.value.pendingObjectKind == null) return
-        _uiState.value = _uiState.value.copy(pendingObjectKind = null)
-    }
+    fun cancelObjectInsertion() = objectCommands.cancelObjectInsertion()
 
     /** Creates an object from a canvas drag in points (WF-I15/I16). */
     fun insertObjectFromDrag(
@@ -2207,128 +1765,7 @@ class EditorViewModel @Inject constructor(
         topPoints: Double,
         widthPoints: Double,
         heightPoints: Double
-    ) {
-        if (!canEditBlocks()) return
-        val frame = defaultFrame().copy(
-            anchor = com.tosin.docprocessor.domain.document.model.style.FrameAnchor.ANCHORED,
-            widthPoints = widthPoints.coerceAtLeast(12.0),
-            heightPoints = heightPoints.coerceAtLeast(12.0),
-            positionXPoints = leftPoints,
-            positionYPoints = topPoints,
-            wrapStyle = com.tosin.docprocessor.domain.document.model.style.PictureWrapKind.SQUARE.asString()
-        )
-        val element = createObject(kind, frame)
-        applyMutation(
-            ObjectEditPolicy.insertAfter(documentElements, documentElements.lastIndex, element),
-            "draw ${ObjectEditPolicy.label(kind)}"
-        )
-        _uiState.value = _uiState.value.copy(pendingObjectKind = null)
-    }
-
-    private fun createObject(
-        kind: InsertObjectKind,
-        frame: com.tosin.docprocessor.domain.document.model.style.FrameStyle
-    ): DocumentElement = when (kind) {
-        InsertObjectKind.SHAPE_RECTANGLE -> DocumentElement.Shape(
-            shapeType = com.tosin.docprocessor.domain.document.model.style.ShapeType.RECTANGLE,
-            frameStyle = frame
-        )
-
-        InsertObjectKind.SHAPE_ELLIPSE -> DocumentElement.Shape(
-            shapeType = com.tosin.docprocessor.domain.document.model.style.ShapeType.ELLIPSE,
-            frameStyle = frame
-        )
-
-        InsertObjectKind.SHAPE_LINE -> DocumentElement.Shape(
-            shapeType = com.tosin.docprocessor.domain.document.model.style.ShapeType.LINE,
-            frameStyle = frame
-        )
-
-        InsertObjectKind.SHAPE_ARROW -> DocumentElement.Shape(
-            shapeType = com.tosin.docprocessor.domain.document.model.style.ShapeType.ARROW,
-            frameStyle = frame
-        )
-
-        InsertObjectKind.SHAPE_FREEFORM -> DocumentElement.Shape(
-            shapeType = com.tosin.docprocessor.domain.document.model.style.ShapeType.FREEFORM,
-            frameStyle = frame,
-            // Seed an editable pentagon so the shape is meaningful before a
-            // dedicated point editor exists (WF-O7).
-            points = listOf(
-                0.5f to 0f, 1f to 0.4f, 0.85f to 1f, 0.15f to 1f, 0f to 0.4f
-            )
-        )
-
-        InsertObjectKind.TEXT_BOX -> DocumentElement.TextBox(
-            spans = listOf(com.tosin.docprocessor.data.parser.internal.models.TextSpan("")),
-            frameStyle = frame
-        )
-
-        InsertObjectKind.WORD_ART -> DocumentElement.WordArt(text = "WordArt", frameStyle = frame)
-
-        InsertObjectKind.CHART -> DocumentElement.Chart(
-            chartType = com.tosin.docprocessor.domain.document.model.ChartType.BAR,
-            title = "Chart",
-            categories = listOf("A", "B", "C"),
-            series = listOf(
-                com.tosin.docprocessor.domain.document.model.ChartSeries("Series 1", listOf(3.0, 5.0, 2.0))
-            ),
-            frameStyle = frame
-        )
-
-        InsertObjectKind.SMART_ART -> DocumentElement.SmartArt(
-            layout = "process",
-            nodes = listOf(
-                com.tosin.docprocessor.domain.document.model.DiagramNode("n1", "Start"),
-                com.tosin.docprocessor.domain.document.model.DiagramNode("n2", "End")
-            ),
-            connectors = listOf(
-                com.tosin.docprocessor.domain.document.model.DiagramConnector("n1", "n2")
-            ),
-            frameStyle = frame
-        )
-
-        InsertObjectKind.ICON -> DocumentElement.Icon(iconName = "Star", frameStyle = frame)
-
-        InsertObjectKind.EQUATION -> DocumentElement.Equation(
-            linear = com.tosin.docprocessor.domain.equation.EquationContentDefaults.DEFAULT_LINEAR,
-            latex = com.tosin.docprocessor.domain.equation.EquationContentDefaults.DEFAULT_LINEAR,
-            frameStyle = frame
-        )
-
-        InsertObjectKind.MEDIA -> DocumentElement.Media(
-            sourceUri = "media://placeholder", caption = "Media", frameStyle = frame
-        )
-    }
-
-    private fun activeInsertionIndex(): Int? {
-        val id = _uiState.value.activeSelection?.elementId ?: _uiState.value.activeEditingElementId
-        return id?.let { targetId -> documentElements.indexOfFirst { element -> element.id == targetId } }
-            ?.takeIf { it >= 0 }
-    }
-
-    private fun frameFor(targetId: String): com.tosin.docprocessor.domain.document.model.style.FrameStyle? =
-        when (val element = documentElements.firstOrNull { it.id == targetId }) {
-            is DocumentElement.Image -> element.frameStyle
-            is DocumentElement.Drawing -> element.info.frameStyle
-            is DocumentElement.Shape -> element.frameStyle
-            is DocumentElement.TextBox -> element.frameStyle
-            is DocumentElement.WordArt -> element.frameStyle
-            is DocumentElement.Chart -> element.frameStyle
-            is DocumentElement.SmartArt -> element.frameStyle
-            is DocumentElement.Icon -> element.frameStyle
-            is DocumentElement.Equation -> element.frameStyle
-            is DocumentElement.Media -> element.frameStyle
-            is DocumentElement.EmbeddedObject -> element.frameStyle
-            else -> null
-        }
-
-    private fun defaultFrame() = com.tosin.docprocessor.domain.document.model.style.FrameStyle(
-        anchor = com.tosin.docprocessor.domain.document.model.style.FrameAnchor.INLINE,
-        widthPoints = 144.0,
-        heightPoints = 96.0,
-        wrapStyle = com.tosin.docprocessor.domain.document.model.style.PictureWrapKind.INLINE.asString()
-    )
+    ) = objectCommands.insertObjectFromDrag(kind, leftPoints, topPoints, widthPoints, heightPoints)
 
     // --- Block drag reorder (WF-C33) ---
 
