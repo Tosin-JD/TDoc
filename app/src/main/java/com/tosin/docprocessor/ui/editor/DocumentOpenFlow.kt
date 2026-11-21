@@ -27,6 +27,7 @@ class DocumentOpenFlow(
     private val session: EditorSession,
     private val setPrintScalePercent: (Int?) -> Unit
 ) {
+    /** Holds a macro-bearing document awaiting the user's open-mode decision. */
     private data class PendingMacroOpen(
         val uri: Uri,
         val result: ParseResult,

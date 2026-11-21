@@ -266,6 +266,21 @@ class EditorSession(
         )
     }
 
+    /** Rebuilds displayed elements for view-only changes without an undo step. */
+    internal fun setDisplayedElements(elements: List<DocumentElement>) {
+        documentElements = elements
+        refreshHistoryFlags(); refreshCharacterFormatState(); refreshListFormatState()
+        refreshParagraphFormatState()
+        syncDocumentState(hasUnsavedChanges = _uiState.value.hasUnsavedChanges)
+    }
+
+    /** Restores an undo/redo snapshot without recording a new history entry. */
+    internal fun restoreHistorySnapshot(elements: List<DocumentElement>) {
+        documentElements = elements
+        clearEditTransientState(); refreshHistoryFlags()
+        refreshListFormatState(); syncDocumentState(hasUnsavedChanges = true, refreshOutline = true)
+    }
+
     internal fun syncDocumentState(
         document: DocumentData? = _currentDocument.value,
         hasUnsavedChanges: Boolean,
