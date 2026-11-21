@@ -245,20 +245,37 @@ class EditorViewModel @Inject constructor(
 
     // WF-U4/U5/U7: layout is owned by the ViewModel, not the composable.
     private val sectionResolver = SectionResolver()
-    private var layoutEngine: LayoutEngine = injectedLayoutEngine
-    private var layoutSnapshot: LayoutEngine.Snapshot = LayoutEngine.Snapshot()
-    private var layoutInput: DocumentData? = null
-    private var layoutJob: Job? = null
-    private var layoutGeneration = 0
-    private var layoutIsDarkMode = false
-    private var layoutVisibleRange: IntRange = 0..-1
-
-    private val _layoutPages = MutableStateFlow<List<PageModel>>(emptyList())
+    val layoutCoordinator = LayoutCoordinator(session, injectedLayoutEngine, sectionResolver, viewModelScope)
+    val textEdits = TextEdits(session).apply {
+        pendingFormatConsumer = { originalSpans, nextSpans ->
+            var result = nextSpans
+            if (characterFormat.pendingCharacterFormat != null || characterFormat.pendingClearFormatting) {
+                val inserted = insertedRange(originalSpans, nextSpans)
+                if (inserted != null) {
+                    if (characterFormat.pendingClearFormatting) {
+                        result = com.tosin.docprocessor.domain.editor.ClearFormattingPolicy
+                            .apply(result, inserted.first, inserted.second)
+                    }
+                    characterFormat.pendingCharacterFormat?.let { patch ->
+                        result = com.tosin.docprocessor.domain.editor.CharacterFormatPolicy
+                            .apply(result, inserted.first, inserted.second, patch)
+                    }
+                    characterFormat.pendingCharacterFormat = null
+                    characterFormat.pendingClearFormatting = false
+                }
+            }
+            result
+        }
+    }
 
     /** Heavy page snapshots kept outside [uiState] for page selection/rendering. */
-    val layoutPages: StateFlow<List<PageModel>> = _layoutPages.asStateFlow()
+    val layoutPages: StateFlow<List<PageModel>> = layoutCoordinator.layoutPages
 
-    internal var layoutDebounceMs: Long = LAYOUT_DEBOUNCE_MS
+    internal var layoutDebounceMs: Long
+        get() = layoutCoordinator.layoutDebounceMs
+        set(value) {
+            layoutCoordinator.layoutDebounceMs = value
+        }
 
     internal var autosaveDebounceMs: Long
         get() = session.autosaveDebounceMs
@@ -770,65 +787,11 @@ class EditorViewModel @Inject constructor(
         _uiState.value = EditorUiState()
     }
 
-    fun updateParagraph(index: Int, newContent: AnnotatedString) {
-        if (_uiState.value.editorMode != EditorMode.EDIT || _uiState.value.isReadOnly) return
+    fun updateParagraph(index: Int, newContent: AnnotatedString) =
+        textEdits.updateParagraph(index, newContent)
 
-        val currentList = documentElements.toMutableList()
-        if (index in currentList.indices) {
-            val element = currentList[index]
-            if (element is DocumentElement.Paragraph) {
-                val spans = AnnotatedStringMappers.toTextSpans(
-                    annotatedString = newContent,
-                    originalSpans = element.spans,
-                    listLabel = element.listLabel
-                )
-                if (spans == element.spans) return
-                var nextSpans = spans
-                // WF-D21: apply pending caret format / clear-formatting to the
-                // freshly inserted range so typed text inherits the toggle.
-                if (characterFormat.pendingCharacterFormat != null || characterFormat.pendingClearFormatting) {
-                    val inserted = insertedRange(element.spans, nextSpans)
-                    if (inserted != null) {
-                        if (characterFormat.pendingClearFormatting) {
-                            nextSpans = com.tosin.docprocessor.domain.editor.ClearFormattingPolicy
-                                .apply(nextSpans, inserted.first, inserted.second)
-                        }
-                        characterFormat.pendingCharacterFormat?.let { patch ->
-                            nextSpans = com.tosin.docprocessor.domain.editor.CharacterFormatPolicy
-                                .apply(nextSpans, inserted.first, inserted.second, patch)
-                        }
-                        characterFormat.pendingCharacterFormat = null
-                        characterFormat.pendingClearFormatting = false
-                    }
-                }
-                currentList[index] = element.copy(spans = nextSpans)
-                applyMutation(
-                    currentList,
-                    "edit text",
-                    coalesceKey = "text:${element.id}"
-                )
-            }
-        }
-    }
-
-    fun updateSectionHeader(index: Int, newText: String) {
-        if (_uiState.value.editorMode != EditorMode.EDIT || _uiState.value.isReadOnly) return
-
-        val currentList = documentElements.toMutableList()
-        if (index in currentList.indices) {
-            val element = currentList[index]
-            if (element is DocumentElement.SectionHeader) {
-                if (element.text == newText) return
-                currentList[index] = element.copy(text = newText)
-                applyMutation(
-                    currentList,
-                    "edit heading",
-                    coalesceKey = "text:${element.id}",
-                    refreshOutline = true
-                )
-            }
-        }
-    }
+    fun updateSectionHeader(index: Int, newText: String) =
+        textEdits.updateSectionHeader(index, newText)
 
     fun setActiveEditingElement(elementId: String?) {
         if (_uiState.value.activeEditingElementId != elementId) {
@@ -851,46 +814,6 @@ class EditorViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Locates the range of newly inserted text between old and new span lists
-     * (same concatenated length delta). Returns null when the edit was not a
-     * pure insertion (e.g. deletion or replacement).
-     */
-    private fun insertedRange(
-        oldSpans: List<com.tosin.docprocessor.data.parser.internal.models.TextSpan>,
-        newSpans: List<com.tosin.docprocessor.data.parser.internal.models.TextSpan>
-    ): Pair<Int, Int>? {
-        val oldText = com.tosin.docprocessor.domain.editor.TextSpanPolicy.text(oldSpans)
-        val newText = com.tosin.docprocessor.domain.editor.TextSpanPolicy.text(newSpans)
-        if (newText.length <= oldText.length || !newText.startsWith(
-                oldText.substring(
-                    0,
-                    commonPrefix(oldText, newText)
-                )
-            )
-        ) {
-            // Fall through to prefix/suffix diff below.
-        }
-        var prefix = 0
-        val maxPrefix = minOf(oldText.length, newText.length)
-        while (prefix < maxPrefix && oldText[prefix] == newText[prefix]) prefix++
-        var suffix = 0
-        val maxSuffix = minOf(oldText.length - prefix, newText.length - prefix)
-        while (suffix < maxSuffix &&
-            oldText[oldText.length - 1 - suffix] == newText[newText.length - 1 - suffix]
-        ) suffix++
-        val insertedLength = newText.length - oldText.length
-        if (insertedLength <= 0) return null
-        if (prefix + suffix != oldText.length) return null
-        return prefix to (prefix + insertedLength)
-    }
-
-    private fun commonPrefix(a: String, b: String): Int {
-        var i = 0
-        while (i < minOf(a.length, b.length) && a[i] == b[i]) i++
-        return i
-    }
-
     fun consumePendingFocus() {
         if (_uiState.value.pendingFocusElementId != null) {
             _uiState.value = _uiState.value.copy(
@@ -903,102 +826,22 @@ class EditorViewModel @Inject constructor(
     private fun canEditBlocks(): Boolean = session.canEditBlocks()
 
     /** Splits the paragraph/heading containing [caretOffset] and focuses the new block. */
-    fun splitBlockAtCaret(elementId: String, caretOffset: Int) {
-        if (!canEditBlocks()) return
-        val index = documentElements.indexOfFirst { it.id == elementId }
-        if (index < 0) return
-        val nextStyle = resolveNextParagraphStyleForSplit(documentElements[index])
-        val result = ParagraphSplitPolicy.splitBlockAtCaret(
-            documentElements, index, caretOffset, nextParagraphStyle = nextStyle
-        ) ?: return
-        // Enter inside a list creates the next logical item: both halves carry
-        // listInfo, so a numbering pass advances the marker on the new block.
-        val elements = com.tosin.docprocessor.domain.editor.ListNumberingPolicy
-            .renderLabels(result.elements)
-        _uiState.value = _uiState.value.copy(
-            activeEditingElementId = result.secondElementId,
-            pendingFocusElementId = result.secondElementId,
-            pendingFocusOffset = 0
-        )
-        applyMutation(elements, "split block", refreshOutline = true)
-    }
+    fun splitBlockAtCaret(elementId: String, caretOffset: Int) =
+        textEdits.splitBlockAtCaret(elementId, caretOffset)
 
-    private fun resolveNextParagraphStyleForSplit(
-        element: com.tosin.docprocessor.domain.model.DocumentElement
-    ): com.tosin.docprocessor.data.parser.internal.models.ParagraphStyle? {
-        val catalogue = parsedDocument.styles
-        return when (element) {
-            is com.tosin.docprocessor.domain.model.DocumentElement.Paragraph -> {
-                // List items continue their own list/style; next-style transitions
-                // apply to ordinary paragraphs/headings.
-                if (element.listInfo != null) return null
-                com.tosin.docprocessor.domain.style.NextParagraphStylePolicy
-                    .resolveAfterParagraph(element, catalogue)
-                    ?.style
-            }
+    fun mergeBlockBackward(elementId: String) = textEdits.mergeBlockBackward(elementId)
 
-            // Splitting a heading keeps the same heading level on both halves;
-            // a "next style" transition applies only when leaving the heading.
-            is com.tosin.docprocessor.domain.model.DocumentElement.SectionHeader -> null
-
-            else -> null
-        }
-    }
-
-    fun mergeBlockBackward(elementId: String) = mergeBlock(elementId, backward = true)
-
-    fun mergeBlockForward(elementId: String) = mergeBlock(elementId, backward = false)
-
-    private fun mergeBlock(elementId: String, backward: Boolean) {
-        if (!canEditBlocks()) return
-        val index = documentElements.indexOfFirst { it.id == elementId }
-        if (index < 0) return
-        val result = if (backward) {
-            BlockMergePolicy.mergeBackward(documentElements, index)
-        } else {
-            BlockMergePolicy.mergeForward(documentElements, index)
-        }
-        when (result) {
-            is BlockMergePolicy.MergeResult.Merged -> {
-                _uiState.value = _uiState.value.copy(
-                    activeEditingElementId = result.caretElementId,
-                    pendingFocusElementId = result.caretElementId,
-                    pendingFocusOffset = result.caretOffset
-                )
-                applyMutation(result.elements, "merge blocks", refreshOutline = true)
-            }
-
-            BlockMergePolicy.MergeResult.Blocked -> {
-                session.emit("Cannot merge across this element")
-            }
-
-            BlockMergePolicy.MergeResult.NotAtBoundary -> Unit
-        }
-    }
+    fun mergeBlockForward(elementId: String) = textEdits.mergeBlockForward(elementId)
 
     /** Inserts a break after the active/selected block, splitting at the caret when needed. */
-    fun insertBreak(kind: DocumentBreakPolicy.BreakKind) {
-        insertBreak(kind, com.tosin.docprocessor.domain.document.model.style.SectionBreakType.NEXT_PAGE)
-    }
+    fun insertBreak(kind: DocumentBreakPolicy.BreakKind) =
+        textEdits.insertBreak(kind)
 
     /** Section breaks honour the authored start type (WF-J9). */
     fun insertBreak(
         kind: DocumentBreakPolicy.BreakKind,
         sectionType: com.tosin.docprocessor.domain.document.model.style.SectionBreakType
-    ) {
-        if (!canEditBlocks()) return
-        val anchorId = _uiState.value.activeSelection?.elementId
-            ?: _uiState.value.activeEditingElementId
-        val index = anchorId?.let { id -> documentElements.indexOfFirst { it.id == id } }
-            ?.takeIf { it >= 0 }
-            ?: documentElements.indexOfLast { MobileContentPolicyLike.isBody(it) }
-        if (index < 0) return
-        val caret = _uiState.value.activeSelection
-            ?.takeIf { it.elementId == anchorId && it.collapsed }
-            ?.let { it.end }
-        val next = DocumentBreakPolicy.insertBreak(documentElements, index, kind, caret, sectionType)
-        applyMutation(next, "insert break", refreshOutline = true)
-    }
+    ) = textEdits.insertBreak(kind, sectionType)
 
     /** Inserts a horizontal rule after the active/selected block (WF-O4). */
     fun insertHorizontalRule() {
@@ -1075,9 +918,10 @@ class EditorViewModel @Inject constructor(
     private suspend fun pagesForDimensions(
         data: DocumentData,
         dimensions: PageDimensions
-    ): List<PageModel> = withContext(Dispatchers.Default) {
-        layoutEngine.paginate(data, dimensions, layoutIsDarkMode).pages
-    }
+    ): List<PageModel> = layoutCoordinator.pagesForDimensions(data, dimensions)
+
+    private val layoutIsDarkMode: Boolean
+        get() = layoutCoordinator.layoutIsDarkMode
 
     private fun currentDocumentData(): DocumentData = DocumentData(
         id = _currentDocument.value?.id.orEmpty(),
@@ -1097,7 +941,7 @@ class EditorViewModel @Inject constructor(
      * numbers inside headers/footers.
      */
     fun printCurrentDocument() {
-        if (layoutSnapshot.pages.isEmpty()) {
+        if (layoutCoordinator.snapshotPages.isEmpty()) {
             session.emit("Nothing to print yet — the document is still laying out.")
             return
         }
@@ -1115,7 +959,7 @@ class EditorViewModel @Inject constructor(
                         PrintSettingsResolver.effectiveDimensions(printSettings, baseDimensions)
                     )
                 } else {
-                    layoutSnapshot.pages
+                    layoutCoordinator.snapshotPages
                 }
                 if (pages.isEmpty()) {
                     session.emit("Nothing to print — the selected settings produced no pages.")
@@ -1147,7 +991,7 @@ class EditorViewModel @Inject constructor(
      * and page range are applied to the resulting page list.
      */
     fun exportPdf(uri: Uri) {
-        if (layoutSnapshot.pages.isEmpty()) {
+        if (layoutCoordinator.snapshotPages.isEmpty()) {
             session.emit("Nothing to export yet — the document is still laying out.")
             return
         }
@@ -1171,7 +1015,7 @@ class EditorViewModel @Inject constructor(
                         PdfExportOptionsResolver.effectiveDimensions(pdfExportOptions, baseDimensions)
                     )
                 } else {
-                    layoutSnapshot.pages
+                    layoutCoordinator.snapshotPages
                 }
                 if (allPages.isEmpty()) {
                     session.emit("Nothing to export — the selected options produced no pages.")
@@ -1249,113 +1093,31 @@ class EditorViewModel @Inject constructor(
     // --- Selection actions (WF-C4/C11–C15) ---
 
     /** Latest print pages for page-granularity selection (WF-C12). */
-    fun onPrintPagesChanged(pages: List<PageModel>) {
-        printPages = pages
-    }
+    fun onPrintPagesChanged(pages: List<PageModel>) = layoutCoordinator.onPrintPagesChanged(pages)
 
     // --- Layout phase ownership (WF-U4/U5/U7) ---
 
     /** Installs the layout engine and triggers the first layout pass. */
-    fun attachLayoutEngine(engine: LayoutEngine) {
-        layoutEngine = engine
-        layoutSnapshot = LayoutEngine.Snapshot()
-        layoutInput = null
-        requestLayout(force = true)
-    }
+    fun attachLayoutEngine(engine: LayoutEngine) = layoutCoordinator.attachLayoutEngine(engine)
 
-    fun onLayoutThemeChanged(isDarkMode: Boolean) {
-        if (layoutIsDarkMode == isDarkMode) return
-        layoutIsDarkMode = isDarkMode
-        imageLoader?.clearNow()
-        requestLayout(force = true)
-    }
+    fun onLayoutThemeChanged(isDarkMode: Boolean) = layoutCoordinator.onLayoutThemeChanged(isDarkMode)
 
     /** Debounced, cancellable layout request. Stale generations are discarded. */
-    fun requestLayout(force: Boolean = false) {
-        val engine = layoutEngine
-        if (force) engine.invalidate()
-        val data = DocumentData(
-            id = _currentDocument.value?.id.orEmpty(),
-            filename = _currentDocument.value?.filename.orEmpty(),
-            content = documentElements,
-            format = _currentDocument.value?.format.orEmpty()
-        )
-        val dimensions = dimensionsFor(data)
-        val previousData = layoutInput
-        val generation = ++layoutGeneration
-
-        layoutJob?.cancel()
-        layoutJob = viewModelScope.launch {
-            if (!force && previousData != null) delay(layoutDebounceMs)
-            if (generation != layoutGeneration) return@launch
-
-            val snapshot = withContext(Dispatchers.Default) {
-                engine.update(
-                    previous = layoutSnapshot,
-                    previousData = previousData,
-                    currentData = data,
-                    dimensions = dimensions,
-                    isDarkMode = layoutIsDarkMode
-                )
-            }
-            if (generation != layoutGeneration) return@launch
-
-            layoutSnapshot = snapshot
-            layoutInput = data
-            publishLayoutWindow()
-            onPrintPageChanged(
-                _uiState.value.pageLayout.currentPage,
-                snapshot.estimatedPageCount.coerceAtLeast(1)
-            )
-            if (tocRefreshAfterLayout) {
-                tocRefreshAfterLayout = false
-                refreshGeneratedIndexes()
-            }
-        }
-    }
+    fun requestLayout(force: Boolean = false) = layoutCoordinator.requestLayout(force)
 
     /**
      * Reports the visible page range from the lazy list. Only page models in the
      * window (plus prefetch) are retained; the full snapshot stays in the engine
      * so scrolling back does not require re-pagination.
      */
-    fun onVisiblePagesChanged(firstVisible: Int, lastVisible: Int) {
-        val range = if (firstVisible < 0 || lastVisible < firstVisible) {
-            0..-1
-        } else {
-            firstVisible..lastVisible
-        }
-        if (range == layoutVisibleRange) return
-        layoutVisibleRange = range
-        publishLayoutWindow()
-    }
+    fun onVisiblePagesChanged(firstVisible: Int, lastVisible: Int) =
+        layoutCoordinator.onVisiblePagesChanged(firstVisible, lastVisible)
 
-    private fun publishLayoutWindow() {
-        val allPages = layoutSnapshot.pages
-        val retained = if (layoutVisibleRange.first > layoutVisibleRange.last) {
-            allPages
-        } else {
-            val window = PageWindowPolicy.windowFor(
-                visibleIndices = layoutVisibleRange.toList(),
-                prefetch = PageWindowPolicy.DEFAULT_PREFETCH_PAGES,
-                totalEstimatedPages = allPages.size
-            )
-            allPages.filterIndexed { index, _ -> index in window.range }
-        }
-        _layoutPages.value = retained
-        onPrintPagesChanged(retained)
-    }
+    private fun dimensionsFor(data: DocumentData): PageDimensions =
+        layoutCoordinator.dimensionsFor(data)
 
-    private fun dimensionsFor(data: DocumentData): PageDimensions {
-        val section = data.content.filterIsInstance<DocumentElement.Section>().firstOrNull()
-        return section?.let { sectionResolver.resolve(it.properties) } ?: PageDimensions.Default
-    }
-
-    private fun currentPageModel(): PageModel? {
-        val pageIndex = _uiState.value.pageLayout.currentPage - 1
-        return printPages.firstOrNull { it.index == pageIndex }
-            ?: layoutSnapshot.pages.getOrNull(pageIndex)
-    }
+    private fun currentPageModel(): PageModel? =
+        layoutCoordinator.currentPageModel()
 
     /** Plain text covered by [EditorUiState.activeSelection], or null. */
     fun selectedPlainText(): String? =
@@ -1774,91 +1536,15 @@ class EditorViewModel @Inject constructor(
      * (a documentElements index). Used by drag-and-drop; draft view keeps
      * using [moveDraftBlock].
      */
-    fun moveElementById(elementId: String, targetElementIndex: Int) {
-        if (!canEditBlocks()) return
-        val from = documentElements.indexOfFirst { it.id == elementId }
-        if (from < 0) return
-        val to = BlockReorderPolicy.normalizedTarget(
-            from, targetElementIndex, documentElements.size
-        ) ?: return
-        applyMutation(
-            DocumentEditCommands.moveBlock(documentElements, from, to),
-            "move block",
-            refreshOutline = true
-        )
-    }
+    fun moveElementById(elementId: String, targetElementIndex: Int) =
+        textEdits.moveElementById(elementId, targetElementIndex)
 
     /**
      * Pastes plain text at the active selection (or caret). Newlines normalize
      * to soft breaks per [ParagraphBreakPolicy]; inserted text inherits the
      * style at the insertion point. Rich-formatted paste is WF-C16/17 scope.
      */
-    fun pastePlainText(text: String) {
-        if (!canEditBlocks()) return
-        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
-        if (normalized.isEmpty()) return
-        val state = _uiState.value
-        val selection = state.activeSelection
-        val elementId = selection?.elementId ?: state.activeEditingElementId ?: return
-        val index = documentElements.indexOfFirst { it.id == elementId }
-        if (index < 0) return
-        when (val element = documentElements[index]) {
-            is DocumentElement.Paragraph -> {
-                var spans = element.spans
-                val hasSelection = selection != null &&
-                        selection.elementId == elementId && !selection.collapsed
-                val caret = if (hasSelection) {
-                    spans = TextSpanPolicy.removeRange(spans, selection.min, selection.max)
-                    selection.min.coerceIn(0, TextSpanPolicy.length(spans))
-                } else if (selection != null && selection.elementId == elementId) {
-                    selection.min.coerceIn(0, TextSpanPolicy.length(spans))
-                } else {
-                    TextSpanPolicy.length(spans)
-                }
-                spans = TextSpanPolicy.insertText(spans, caret, normalized)
-                applyMutation(
-                    documentElements.toMutableList().also {
-                        it[index] = element.copy(spans = spans)
-                    },
-                    "paste"
-                )
-                focusCaretAt(
-                    elementId,
-                    caret + normalized.length,
-                    DocumentSelection.Kind.PARAGRAPH_TEXT
-                )
-            }
-
-            is DocumentElement.SectionHeader -> {
-                val contentLength = element.text.length
-                val hasSelection = selection != null &&
-                        selection.elementId == elementId && !selection.collapsed
-                val caret = if (hasSelection) {
-                    selection.min.coerceIn(0, contentLength)
-                } else if (selection != null && selection.elementId == elementId) {
-                    selection.min.coerceIn(0, contentLength)
-                } else {
-                    contentLength
-                }
-                val to = if (hasSelection) selection.max.coerceIn(caret, contentLength) else caret
-                val newText = element.text.substring(0, caret) + normalized + element.text.substring(to)
-                applyMutation(
-                    documentElements.toMutableList().also {
-                        it[index] = element.copy(text = newText)
-                    },
-                    "paste",
-                    refreshOutline = true
-                )
-                focusCaretAt(
-                    elementId,
-                    caret + normalized.length,
-                    DocumentSelection.Kind.HEADING_TEXT
-                )
-            }
-
-            else -> Unit
-        }
-    }
+    fun pastePlainText(text: String) = textEdits.pastePlainText(text)
 
     /**
      * Selects the whole document body (WF-C12 "Select all"): every
@@ -1915,58 +1601,13 @@ class EditorViewModel @Inject constructor(
         charStart: Int,
         charEnd: Int,
         updatedFragmentContent: AnnotatedString
-    ) {
-        if (_uiState.value.editorMode != EditorMode.EDIT || _uiState.value.isReadOnly) return
+    ) = textEdits.updateParagraphFragment(logicalId, fragmentIndex, isFragment, charStart, charEnd, updatedFragmentContent)
 
-        val currentList = documentElements.toMutableList()
-        val index = currentList.indexOfFirst { it.id == logicalId }
-        if (index < 0) return
+    fun updateParagraphById(elementId: String, newContent: AnnotatedString) =
+        textEdits.updateParagraphById(elementId, newContent)
 
-        val element = currentList[index]
-        if (element !is DocumentElement.Paragraph) return
-
-        if (!isFragment || (charStart == 0 && charEnd == 0)) {
-            updateParagraph(index, updatedFragmentContent)
-            return
-        }
-
-        val masterSpans = element.spans
-        val (_, fromStart) = AnnotatedStringMappers.splitSpans(masterSpans, charStart)
-        val fragmentLength = (charEnd - charStart).coerceAtLeast(0)
-        val (targetFragmentSpans, _) = AnnotatedStringMappers.splitSpans(fromStart, fragmentLength)
-
-        val mergedSpans = ParagraphFragmentEdit.mergeFragmentEdit(
-            masterSpans = element.spans,
-            charStart = charStart,
-            charEnd = charEnd,
-            fragmentSpans = AnnotatedStringMappers.toTextSpans(
-                annotatedString = updatedFragmentContent,
-                originalSpans = targetFragmentSpans,
-                listLabel = if (charStart == 0) element.listLabel else null
-            )
-        )
-        if (mergedSpans == element.spans) return
-        currentList[index] = element.copy(spans = mergedSpans)
-        applyMutation(
-            currentList,
-            "edit text",
-            coalesceKey = "text:$logicalId"
-        )
-    }
-
-    fun updateParagraphById(elementId: String, newContent: AnnotatedString) {
-        val index = documentElements.indexOfFirst { it.id == elementId }
-        if (index >= 0) {
-            updateParagraph(index, newContent)
-        }
-    }
-
-    fun updateSectionHeaderById(elementId: String, newText: String) {
-        val index = documentElements.indexOfFirst { it.id == elementId }
-        if (index >= 0) {
-            updateSectionHeader(index, newText)
-        }
-    }
+    fun updateSectionHeaderById(elementId: String, newText: String) =
+        textEdits.updateSectionHeaderById(elementId, newText)
 
     /**
      * Explicit save from preview or edit mode (WF-A25). Writes the current
@@ -2653,7 +2294,7 @@ class EditorViewModel @Inject constructor(
 
     override fun onCleared() {
         imageLoader?.removeDiagnosticSink(imageDiagnosticSink)
-        layoutJob?.cancel()
+        layoutCoordinator.layoutJob?.cancel()
         // Flush any pending draft save; the coordinator scope outlives this
         // ViewModel so the write can still complete during teardown.
         autosaveCoordinator.flushAll()
@@ -2668,7 +2309,9 @@ class EditorViewModel @Inject constructor(
     private val markedIndexEntries = mutableListOf<com.tosin.docprocessor.domain.document.model.IndexEntry>()
 
     /** Set by page-setup edits; consumed by the next layout snapshot (WF-L7). */
-    private var tocRefreshAfterLayout = false
+    private var tocRefreshAfterLayout: Boolean
+        get() = layoutCoordinator.tocRefreshAfterLayout
+        set(value) { layoutCoordinator.tocRefreshAfterLayout = value }
 
     /**
      * Rebuilds [parsedDocument] from the editable flat elements, applies
@@ -2723,9 +2366,9 @@ class EditorViewModel @Inject constructor(
     /** elementId → display page number lookup built from the current layout. */
     private fun pageNumberForElementText(): (String) -> Int? {
         val textToPage = mutableMapOf<String, Int>()
-        layoutSnapshot.pages.forEach { page ->
-            page.elements.forEach { positioned ->
-                val text = when (val element = positioned.element) {
+        layoutCoordinator.snapshotPages.forEach { page: com.tosin.docprocessor.domain.model.layout.PageModel ->
+            page.elements.forEach { positioned: com.tosin.docprocessor.domain.model.layout.PositionedElement ->
+                val text = when (val element: DocumentElement = positioned.element) {
                     is DocumentElement.SectionHeader -> element.text
                     is DocumentElement.Paragraph -> element.spans.joinToString("") { it.text }
                     is DocumentElement.Table -> element.caption
