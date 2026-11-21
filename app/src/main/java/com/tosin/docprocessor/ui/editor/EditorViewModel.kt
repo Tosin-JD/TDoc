@@ -270,6 +270,19 @@ class EditorViewModel @Inject constructor(
         }
     }
 
+    val documentOpenFlow = DocumentOpenFlow(session) { printScalePercent = it }
+    val documentSaveAs = DocumentSaveAs(session) { stage, code, messageKey, failure ->
+        diagnosticsAndSecurity.recordNonFatal(stage, code, messageKey, failure)
+    }
+    val documentLifecycle = DocumentLifecycle(
+        session = session,
+        applyParseResult = { uri, result -> documentOpenFlow.applyParseResult(uri, result) },
+        reportFidelityLosses = { document, uri -> documentOpenFlow.reportFidelityLosses(document, uri) },
+        requestLayout = { force -> layoutCoordinator.requestLayout(force) },
+        onNonFatal = { stage, code, messageKey, failure ->
+            diagnosticsAndSecurity.recordNonFatal(stage, code, messageKey, failure)
+        }
+    )
     val diagnosticsAndSecurity = DiagnosticsAndSecurity(session)
     val printExport = PrintExport(
         session = session,
@@ -660,41 +673,7 @@ class EditorViewModel @Inject constructor(
         }
     }
 
-    fun saveEditsAndExitEditMode() {
-        val state = _uiState.value
-        if (state.editorMode != EditorMode.EDIT || state.isSaving) return
-        val uri = currentUri
-        if (uri == null) {
-            _uiState.value = state.copy(errorMessage = "No file to save. Use Save As first.")
-            session.emit("No file to save. Use Save As first.")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = _uiState.value.copy(isSaving = true, errorMessage = null)
-            try {
-                val content = documentElements.toList()
-                if (writeDocumentToUri(uri, content)) {
-                    documentElements = content
-                    val savedDocument = _currentDocument.value?.copy(content = content)
-                    _currentDocument.value = savedDocument
-                    _uiState.value = _uiState.value.copy(
-                        documentData = savedDocument,
-                        editorMode = EditorMode.PREVIEW,
-                        activeEditingElementId = null,
-                        activeSelection = null,
-                        pendingFocusElementId = null,
-                        pendingFocusOffset = 0,
-                        pendingSelectAllElementId = null,
-                        errorMessage = null,
-                        hasUnsavedChanges = false
-                    )
-                    session.emit("File saved successfully!")
-                }
-            } finally {
-                _uiState.value = _uiState.value.copy(isSaving = false)
-            }
-        }
-    }
+    fun saveEditsAndExitEditMode() = documentLifecycle.saveEditsAndExitEditMode()
 
     /**
      * Toggles the star for the open document in the shared Home store.
@@ -742,43 +721,13 @@ class EditorViewModel @Inject constructor(
     /** Drops caret/selection/focus state that may point at stale offsets after undo/redo. */
     private fun clearEditTransientState() = session.clearEditTransientState()
 
-    fun onFilePicked(uri: Uri?) {
-        uri?.let {
-            currentUri = it
-            currentDocumentUri.value = it
-            viewModelScope.launch(Dispatchers.IO) {
-                _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
-                try {
-                    applyParseResult(it, documentRepository.readDocumentFromUri(it))
-                } catch (e: Exception) {
-                    _uiState.value = _uiState.value.copy(errorMessage = e.message ?: "Failed to load file")
-                    session.emit("Failed to open file: ${e.localizedMessage}")
-                } finally {
-                    _uiState.value = _uiState.value.copy(isLoading = false)
-                }
-            }
-        }
-    }
+    fun onFilePicked(uri: Uri?) = documentLifecycle.onFilePicked(uri)
 
     /** WF-U6/U2/U14: surfaces bounded image-decode degradation in the diagnostics pane. */
     fun recordRendererDiagnostic(diagnostic: ParseDiagnostic) =
         diagnosticsAndSecurity.recordRendererDiagnostic(diagnostic)
 
-    fun closeDocument() {
-        imageLoader?.clearNow()
-        // Cancel the pending timer but keep any written draft: it is the only
-        // recovery copy when the document closes with unsaved changes.
-        currentUri?.let { autosaveCoordinator.cancel(it.toString()) }
-        editHistory.clear()
-        currentUri = null
-        currentDocumentUri.value = null
-        parsedDocument = ParsedDocument()
-        documentElements = emptyList()
-        printPages = emptyList()
-        _currentDocument.value = null
-        _diagnostics.value = emptyList()
-        _uiState.value = EditorUiState()
-    }
+    fun closeDocument() = documentLifecycle.closeDocument()
 
     fun updateParagraph(index: Int, newContent: AnnotatedString) =
         textEdits.updateParagraph(index, newContent)
@@ -1244,25 +1193,7 @@ class EditorViewModel @Inject constructor(
      * editor state back to [currentUri]; refuses while already saving or for
      * read-only documents. Unsaved documents must go through Save As.
      */
-    fun saveCurrentFile() {
-        val state = _uiState.value
-        if (state.isSaving || state.isReadOnly) return
-        val uri = currentUri ?: run {
-            session.emit("No file to save. Use Save As first.")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = _uiState.value.copy(isSaving = true, errorMessage = null)
-            try {
-                if (writeDocumentToUri(uri, documentElements)) {
-                    syncDocumentState(hasUnsavedChanges = false)
-                    session.emit("File saved successfully!")
-                }
-            } finally {
-                _uiState.value = _uiState.value.copy(isSaving = false)
-            }
-        }
-    }
+    fun saveCurrentFile() = documentLifecycle.saveCurrentFile()
 
     // ---- WF-R4/R5/R8: document security actions ----
 
@@ -1286,401 +1217,55 @@ class EditorViewModel @Inject constructor(
      * false so callers can skip follow-up state changes (e.g. leaving edit
      * mode).
      */
-    private suspend fun writeDocumentToUri(uri: Uri, content: List<DocumentElement>): Boolean {
-        return try {
-            val exportDocument = exportAdapter.adapt(content, parsedDocument)
-            documentRepository.saveDocumentToUri(uri, exportDocument)
-            parsedDocument = exportDocument
-            reportFidelityLosses(exportDocument, uri)
-            // The explicit save supersedes any pending draft snapshot.
-            draftRepository.deleteDraft(uri.toString())
-            autosaveCoordinator.cancel(uri.toString())
-            _uiState.value = _uiState.value.copy(
-                autosaveStatus = AutosavePolicy.AutosaveStatus.IDLE,
-                lastAutosavedAt = null
-            )
-            true
-        } catch (e: Exception) {
-            recordNonFatal(
-                stage = DiagnosticEvent.Stage.EXPORT,
-                code = "SAVE_FAILED",
-                messageKey = "document.save.failed",
-                failure = e
-            )
-            val message = e.localizedMessage ?: "Unable to save file"
-            _uiState.value = _uiState.value.copy(errorMessage = message)
-            session.emit("Save failed: $message")
-            false
-        }
-    }
+    private suspend fun writeDocumentToUri(uri: Uri, content: List<DocumentElement>): Boolean =
+        documentLifecycle.writeDocumentToUri(uri, content)
 
     /**
      * WF-S13: surfaces documented fidelity loss for the written target so
      * approximations are never silent. Emits a single concise event listing the
      * first few degradations; the full contract lives in [FidelityContract].
      */
-    private suspend fun reportFidelityLosses(document: ParsedDocument, uri: Uri) {
-        val mime = runCatching { documentRepository.getMimeType(uri) }.getOrNull()
-        val target = DocumentOutputTarget.fromMimeType(mime) ?: return
-        val losses = FidelityContract.detectLosses(document, target)
-        if (losses.isEmpty()) return
-        val shown = losses.take(3).joinToString("; ")
-        val more = if (losses.size > 3) " (+${losses.size - 3} more)" else ""
-        viewModelScope.launch {
-            session.emit("Note: ${target.label} approximates some content: $shown$more")
-        }
-    }
+    private suspend fun reportFidelityLosses(document: ParsedDocument, uri: Uri) =
+        documentOpenFlow.reportFidelityLosses(document, uri)
 
-    fun saveDocumentToUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = _uiState.value.copy(isSaving = true)
-            try {
-                if (writeDocumentToUri(uri, documentElements)) {
-                    currentUri = uri
-                    currentDocumentUri.value = uri
-                    syncDocumentState(hasUnsavedChanges = false)
-                    session.emit("File saved successfully!")
-                }
-            } finally {
-                _uiState.value = _uiState.value.copy(isSaving = false)
-            }
-        }
-    }
+    fun saveDocumentToUri(uri: Uri) = documentLifecycle.saveDocumentToUri(uri)
 
-    fun loadDocument(filePath: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
-            documentRepository.loadDocument(filePath)
-                .catch { exception ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        errorMessage = exception.message ?: "Unknown error"
-                    )
-                    session.emit("Load failed: ${exception.localizedMessage}")
-                }
-                .collect { document ->
-                    imageLoader?.clearNow()
-                    withContext(Dispatchers.Main) {
-                        editHistory.clear()
-                        documentElements = document.content
-                        parsedDocument = exportAdapter.adapt(document.content)
-                        _uiState.value = _uiState.value.copy(isReadOnly = false)
-                        refreshHistoryFlags()
-                    }
-                    _currentDocument.value = document
-                    syncDocumentState(document, hasUnsavedChanges = false)
-                    _uiState.value = _uiState.value.copy(isLoading = false)
-                    requestLayout(force = true)
-                }
-        }
-    }
+    fun loadDocument(filePath: String) = documentLifecycle.loadDocument(filePath)
 
-    fun saveDocument() {
-        val document = _currentDocument.value?.copy(content = documentElements) ?: run {
-            session.emit("No document to save.")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = _uiState.value.copy(isSaving = true, errorMessage = null)
-            documentRepository.saveDocument(document)
-                .catch { exception ->
-                    _uiState.value = _uiState.value.copy(
-                        isSaving = false,
-                        errorMessage = exception.message ?: "Unknown error"
-                    )
-                    session.emit("Save failed: ${exception.localizedMessage}")
-                }
-                .collect {
-                    syncDocumentState(document, hasUnsavedChanges = false)
-                    session.emit("File saved successfully!")
-                    _uiState.value = _uiState.value.copy(isSaving = false)
-                }
-        }
-    }
+    fun saveDocument() = documentLifecycle.saveDocument()
 
-    fun onFileCreated(uri: Uri?, templateId: String? = null) {
-        uri?.let {
-            // Recomposition/config change can re-deliver the same URI; rewriting
-            // the template would discard content the user already typed.
-            if (currentUri == it && documentElements.isNotEmpty()) return
-            currentUri = it
-            currentDocumentUri.value = it
-            viewModelScope.launch(Dispatchers.IO) {
-                _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
-                try {
-                    val template = templateId?.let { id ->
-                        // A stale or unknown template id must fail loudly: silently
-                        // falling back to a blank document would lose the template.
-                        templateProvider.findTemplate(id)
-                            ?: throw IllegalArgumentException("Unknown document template: $id")
-                    }
-                    if (template != null) {
-                        documentRepository.createDocumentFromTemplate(it, template)
-                    } else {
-                        documentRepository.createNewDocument(it)
-                    }
-                    // Parse the written package back so documentElements,
-                    // parsedDocument and diagnostics come from the exact same
-                    // path as opening an existing file.
-                    applyParseResult(it, documentRepository.readDocumentFromUri(it))
-                } catch (e: Exception) {
-                    _uiState.value = _uiState.value.copy(
-                        errorMessage = e.message ?: "Failed to create document"
-                    )
-                    session.emit("Failed to create document: ${e.localizedMessage}")
-                } finally {
-                    _uiState.value = _uiState.value.copy(isLoading = false)
-                }
-            }
-        }
-    }
+    fun onFileCreated(uri: Uri?, templateId: String? = null) =
+        documentLifecycle.onFileCreated(uri, templateId)
 
     /**
      * Opens a recovered autosave draft (WF-A31). When [uri] is present the
      * draft is associated with that document; otherwise it opens as an
      * unsaved document that must be written via Save As.
      */
-    fun openRestoredDraft(result: ParseResult, uri: Uri?, fileName: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
-            try {
-                if (uri != null) {
-                    currentUri = uri
-                    currentDocumentUri.value = uri
-                    applyParseResult(uri, result)
-                    // The draft may differ from what is on disk; treat the
-                    // restored content as unsaved work.
-                    syncDocumentState(hasUnsavedChanges = true)
-                } else {
-                    applyDraftResult(result, fileName)
-                }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    errorMessage = e.message ?: "Failed to restore draft"
-                )
-                session.emit("Failed to restore draft: ${e.localizedMessage}")
-            } finally {
-                _uiState.value = _uiState.value.copy(isLoading = false)
-            }
-        }
-    }
-
-    private suspend fun applyDraftResult(result: ParseResult, fileName: String) {
-        val elements = result.content
-        val document = DocumentData(
-            filename = fileName,
-            content = elements,
-            format = fileName.substringAfterLast('.', "txt")
-        )
-        val openError = result.diagnostics
-            .firstOrNull { it.severity == ParseDiagnostic.Severity.ERROR }
-        imageLoader?.clearNow()
-        withContext(Dispatchers.Main) {
-            editHistory.clear()
-            documentElements = elements
-            parsedDocument = result.document
-            _currentDocument.value = document
-            _diagnostics.value = result.diagnostics
-            syncDocumentState(document, hasUnsavedChanges = true)
-            refreshHistoryFlags()
-            _uiState.value = _uiState.value.copy(
-                compatibility = result.compatibility,
-                diagnostics = DiagnosticsSummary.from(result.diagnostics),
-                outline = result.document.outline,
-                protected = result.document.settings.isProtected,
-                isReadOnly = result.readOnly,
-                errorMessage = openError?.message
-            )
-        }
-        session.emit("Restored draft: $fileName")
-    }
+    fun openRestoredDraft(result: ParseResult, uri: Uri?, fileName: String) =
+        documentOpenFlow.openRestoredDraft(result, uri, fileName)
 
     /** Shared tail of the open and create flows: state, recents, diagnostics, event. */
-    private suspend fun applyParseResult(uri: Uri, result: ParseResult) {
-        // WF-R10: gate macro-enabled/active-content documents before editing.
-        val assessment = com.tosin.docprocessor.domain.security.activecontent.ActiveContentPolicy.assess(
-            parts = result.preservedParts + result.document.opaqueParts,
-            sourceMimeType = result.sourceMimeType
-        )
-        val macroResult = com.tosin.docprocessor.domain.security.activecontent.MacroOpenPolicy.decide(assessment)
-        if (macroResult.decision == com.tosin.docprocessor.domain.security.activecontent.MacroOpenDecision.REQUIRE_CONFIRMATION) {
-            pendingMacroOpen = PendingMacroOpen(uri, result, macroResult)
-            withContext(Dispatchers.Main) {
-                _uiState.value = _uiState.value.copy(
-                    pendingMacroGate = MacroGateState(
-                        title = macroResult.title,
-                        message = macroResult.message
-                    ),
-                    securityWarnings = assessment.warnings,
-                    macroContentStripped = true
-                )
-            }
-            return
-        }
-        applyParseResultInner(uri, result, assessment)
-    }
-
-    private data class PendingMacroOpen(
-        val uri: Uri,
-        val result: ParseResult,
-        val gate: com.tosin.docprocessor.domain.security.activecontent.MacroOpenResult
-    )
-
-    private var pendingMacroOpen: PendingMacroOpen? = null
+    private suspend fun applyParseResult(uri: Uri, result: ParseResult) =
+        documentOpenFlow.applyParseResult(uri, result)
 
     /** WF-R10: user confirmed opening a macro-enabled document without macros. */
-    fun confirmOpenMacroDocument(asReadOnly: Boolean = false) {
-        val pending = pendingMacroOpen ?: return
-        pendingMacroOpen = null
-        viewModelScope.launch(Dispatchers.IO) {
-            applyParseResultInner(pending.uri, pending.result, null, forcedReadOnly = asReadOnly)
-        }
-    }
+    fun confirmOpenMacroDocument(asReadOnly: Boolean = false) =
+        documentOpenFlow.confirmOpenMacroDocument(asReadOnly)
 
     /** WF-R10: user cancelled the macro-enabled open. */
-    fun cancelOpenMacroDocument() {
-        pendingMacroOpen = null
-        _uiState.value = _uiState.value.copy(pendingMacroGate = null)
-        session.emit("Open cancelled")
-    }
-
-    private suspend fun applyParseResultInner(
-        uri: Uri,
-        result: ParseResult,
-        assessment: com.tosin.docprocessor.domain.security.activecontent.ActiveContentAssessment?,
-        forcedReadOnly: Boolean = false
-    ) {
-        val elements = result.content
-        val fileName = documentRepository.getFileName(uri)
-        val document = DocumentData(
-            filename = fileName,
-            content = elements,
-            format = fileName.substringAfterLast('.', "txt")
-        )
-        recentFileDao.insertFile(
-            RecentFile(
-                uri = uri.toString(),
-                fileName = fileName,
-                mimeType = result.sourceMimeType
-                    ?: mimeTypeFor(result.document.sourceFormat),
-                fileSize = documentRepository.getFileSize(uri)
-            )
-        )
-        val openError = result.diagnostics
-            .firstOrNull { it.severity == ParseDiagnostic.Severity.ERROR }
-        printScalePercent = homePreferences.printScalePercent(uri.toString())
-        imageLoader?.clearNow()
-        withContext(Dispatchers.Main) {
-            editHistory.clear()
-            documentElements = elements
-            parsedDocument = result.document
-            _currentDocument.value = document
-            _diagnostics.value = result.diagnostics
-            syncDocumentState(document, hasUnsavedChanges = false)
-            refreshHistoryFlags()
-            _uiState.value = _uiState.value.copy(
-                compatibility = result.compatibility,
-                diagnostics = DiagnosticsSummary.from(result.diagnostics),
-                outline = result.document.outline,
-                protected = result.document.settings.isProtected,
-                isReadOnly = result.readOnly || forcedReadOnly,
-                errorMessage = openError?.message,
-                securityWarnings = assessment?.warnings.orEmpty(),
-                macroContentStripped = assessment?.hasFindings == true,
-                isReadOnlyRecommended = result.document.settings.readOnlyRecommended,
-                isMarkedAsFinal = result.document.settings.markedAsFinal,
-                pendingMacroGate = null
-            )
-        }
-        if (openError == null) {
-            session.emit("Opened: $fileName")
-        }
-    }
+    fun cancelOpenMacroDocument() = documentOpenFlow.cancelOpenMacroDocument()
 
     /** Compatibility wrapper: infers the output format from the URI. */
-    fun onSaveAs(uri: Uri?) {
-        uri?.let { saveAs(it, null) }
-    }
+    fun onSaveAs(uri: Uri?) = documentSaveAs.onSaveAs(uri)
 
     /**
      * Save As (WF-A26): writes the current document state to [uri], verifies
      * the destination matches [target] when one was picked, then switches the
      * editor to the new file and records it in recents.
      */
-    fun saveAs(uri: Uri, target: DocumentOutputTarget?) {
-        if (_uiState.value.isSaving) return
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                _uiState.value = _uiState.value.copy(isSaving = true, errorMessage = null)
-                val fileName = documentRepository.getFileName(uri)
-                if (target != null) {
-                    when (val validation = SaveAsDocumentPolicy.validateTarget(fileName, target)) {
-                        is SaveAsResult.Error -> {
-                            session.emit(validation.message)
-                            return@launch
-                        }
+    fun saveAs(uri: Uri, target: DocumentOutputTarget?) = documentSaveAs.saveAs(uri, target)
 
-                        SaveAsResult.Success -> Unit
-                    }
-                    val resolvedMime = runCatching {
-                        DocumentOutputFormatResolver.resolve(fileName, documentRepository.getMimeType(uri))
-                    }.getOrNull()
-                    if (DocumentOutputTarget.fromMimeType(resolvedMime) != target) {
-                        session.emit(
-                            "\"$fileName\" does not match the selected ${target.label} format."
-                        )
-                        return@launch
-                    }
-                }
-                val exportDocument = exportAdapter.adapt(documentElements, parsedDocument)
-                documentRepository.saveDocumentToUri(uri, exportDocument)
-                parsedDocument = exportDocument
-                draftRepository.deleteDraft(uri.toString())
-                autosaveCoordinator.cancel(uri.toString())
-                val extension = fileName.substringAfterLast('.', "")
-                withContext(Dispatchers.Main) {
-                    currentUri = uri
-                    currentDocumentUri.value = uri
-                    val savedDocument = (_currentDocument.value ?: DocumentData())
-                        .copy(filename = fileName, format = extension)
-                    _currentDocument.value = savedDocument
-                    _uiState.value = _uiState.value.copy(
-                        documentData = savedDocument,
-                        hasUnsavedChanges = false,
-                        autosaveStatus = AutosavePolicy.AutosaveStatus.IDLE,
-                        lastAutosavedAt = null
-                    )
-                }
-                recentFileDao.insertFile(
-                    RecentFile(
-                        uri = uri.toString(),
-                        fileName = fileName,
-                        mimeType = documentRepository.getMimeType(uri)
-                            ?: MimeTypes.fromExtension(extension).orEmpty(),
-                        fileSize = documentRepository.getFileSize(uri)
-                    )
-                )
-                session.emit("Saved as $fileName")
-            } catch (e: Exception) {
-                recordNonFatal(
-                    stage = DiagnosticEvent.Stage.EXPORT,
-                    code = "SAVE_FAILED",
-                    messageKey = "document.save.failed",
-                    failure = e
-                )
-                val message = e.localizedMessage ?: "Unable to save file"
-                _uiState.value = _uiState.value.copy(errorMessage = message)
-                session.emit("Save As failed: $message")
-            } finally {
-                _uiState.value = _uiState.value.copy(isSaving = false)
-            }
-        }
-    }
-
-    /**
-     * Rename the open document through SAF (WF-A21). Recents, the starred set
-     * and the editor's own URI all move to the provider-returned URI.
-     */
     fun renameCurrentDocument(newName: String) {
         val uri = currentUri ?: run {
             session.emit("No document to rename.")
@@ -1853,6 +1438,7 @@ class EditorViewModel @Inject constructor(
         messageKey: String,
         failure: Throwable
     ) = diagnosticsAndSecurity.recordNonFatal(stage, code, messageKey, failure)
+
 
     private fun mimeTypeFor(sourceFormat: SourceFormat): String = when (sourceFormat) {
         SourceFormat.DOCX -> MimeTypes.DOCX
