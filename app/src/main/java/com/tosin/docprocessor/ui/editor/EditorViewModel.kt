@@ -185,6 +185,8 @@ class EditorViewModel @Inject constructor(
         injectedLayoutEngine = injectedLayoutEngine
     )
 
+    val characterFormat = CharacterFormatCommands(session, editorPreferences)
+
     // Named to match the delegate field tests reflect on; shares the session's state.
     private val `documentElements$delegate` = session.documentElementsState
 
@@ -320,25 +322,8 @@ class EditorViewModel @Inject constructor(
 
     // --- Character formatting commands (WF-D16/D21–D31) ---
 
-    private var pendingCharacterFormat: com.tosin.docprocessor.domain.formatting.CharacterFormat? = null
-    private var pendingClearFormatting = false
-    private var formatPainterSnapshot: com.tosin.docprocessor.domain.formatting.CharacterFormatSnapshot? = null
-    private var formatPainterSticky = false
-
-    init {
-        editorPreferences?.let { prefs ->
-            if (_uiState.value.showHiddenText != prefs.showHiddenText) {
-                _uiState.value = _uiState.value.copy(showHiddenText = prefs.showHiddenText)
-            }
-        }
-    }
-
     /** Persisted reveal-hidden-text toggle (WF-D16). */
-    fun toggleShowHiddenText() {
-        val next = !_uiState.value.showHiddenText
-        _uiState.value = _uiState.value.copy(showHiddenText = next)
-        editorPreferences?.showHiddenText = next
-    }
+    fun toggleShowHiddenText() = characterFormat.toggleShowHiddenText()
 
     /** Recomputes [EditorUiState.characterFormat] for the active selection. */
     private fun refreshCharacterFormatState() = session.refreshCharacterFormatState()
@@ -362,96 +347,10 @@ class EditorViewModel @Inject constructor(
      */
     fun applyCharacterFormat(
         patch: com.tosin.docprocessor.domain.formatting.CharacterFormat
-    ) {
-        if (!canEditBlocks() || patch.isEmpty) return
-        val sel = _uiState.value.activeSelection
-        if (sel == null) return
-        val parts = when (sel) {
-            is DocumentSelection.Range -> listOf(sel)
-            is DocumentSelection.Parts -> sel.parts
-        }
-        var mutated = false
-        val newElements = documentElements.map { element ->
-            if (element !is DocumentElement.Paragraph) return@map element
-            val ranges = parts.filter { it.elementId == element.id }
-            if (ranges.isEmpty()) return@map element
-            var spans = element.spans
-            var touched = false
-            ranges.forEach { range ->
-                if (range.collapsed) {
-                    pendingCharacterFormat = mergePendingFormat(patch)
-                } else {
-                    spans = com.tosin.docprocessor.domain.editor.CharacterFormatPolicy
-                        .apply(spans, range.min, range.max, patch)
-                    touched = true
-                }
-            }
-            if (touched) {
-                mutated = true
-                element.copy(spans = spans)
-            } else element
-        }
-        if (mutated) {
-            pendingCharacterFormat = null
-            pendingClearFormatting = false
-            applyMutation(newElements, "character format", coalesceKey = "format:${sel.elementId}")
-        }
-        refreshCharacterFormatState()
-    }
-
-    private fun mergePendingFormat(
-        patch: com.tosin.docprocessor.domain.formatting.CharacterFormat
-    ): com.tosin.docprocessor.domain.formatting.CharacterFormat {
-        // Toggle semantics for pending caret formatting: booleans flip against
-        // the style the caret would inherit.
-        val caret = _uiState.value.activeSelection
-        val base = caret?.let { sel ->
-            documentElements.firstOrNull { it.id == sel.elementId }
-                ?.let { it as? DocumentElement.Paragraph }
-                ?.let { p ->
-                    com.tosin.docprocessor.domain.editor.CharacterFormatStatePolicy
-                        .effective(p.spans, sel.min, sel.max)
-                }
-        }
-        var out = patch
-        patch.bold?.let { want ->
-            val current = base?.bold == com.tosin.docprocessor.domain.editor.FormatTriState.ON
-            if (want == current) out = out.copy(bold = null) else out = out.copy(bold = want)
-        }
-        return out
-    }
+    ) = characterFormat.applyCharacterFormat(patch)
 
     /** Clears direct character formatting over the selection (WF-D27). */
-    fun clearCharacterFormatting() {
-        if (!canEditBlocks()) return
-        val sel = _uiState.value.activeSelection ?: return
-        val parts = when (sel) {
-            is DocumentSelection.Range -> listOf(sel)
-            is DocumentSelection.Parts -> sel.parts
-        }
-        var mutated = false
-        val newElements = documentElements.map { element ->
-            if (element !is DocumentElement.Paragraph) return@map element
-            val ranges = parts.filter { it.elementId == element.id && !it.collapsed }
-            if (ranges.isEmpty()) return@map element
-            var spans = element.spans
-            ranges.forEach { r ->
-                spans = com.tosin.docprocessor.domain.editor.ClearFormattingPolicy
-                    .apply(spans, r.min, r.max)
-            }
-            mutated = true
-            element.copy(spans = spans)
-        }
-        val allCollapsed = parts.all { it.collapsed }
-        if (allCollapsed) {
-            pendingClearFormatting = true
-            pendingCharacterFormat = null
-        } else if (mutated) {
-            pendingClearFormatting = false
-            applyMutation(newElements, "clear formatting", coalesceKey = "format:${sel.elementId}")
-        }
-        refreshCharacterFormatState()
-    }
+    fun clearCharacterFormatting() = characterFormat.clearCharacterFormatting()
 
     // --- Paragraph formatting commands (WF-E14–E18) ---
 
@@ -688,113 +587,23 @@ class EditorViewModel @Inject constructor(
     }
 
     /** Change-case transform over the selection (WF-D29). */
-    fun changeCase(transform: com.tosin.docprocessor.domain.formatting.CaseTransformPolicy.CaseTransform) {
-        if (!canEditBlocks()) return
-        val sel = _uiState.value.activeSelection ?: return
-        val parts = when (sel) {
-            is DocumentSelection.Range -> listOf(sel)
-            is DocumentSelection.Parts -> sel.parts
-        }
-        var mutated = false
-        val newElements = documentElements.map { element ->
-            if (element !is DocumentElement.Paragraph) return@map element
-            val ranges = parts.filter { it.elementId == element.id && !it.collapsed }
-            if (ranges.isEmpty()) return@map element
-            var spans = element.spans
-            ranges.forEach { r ->
-                spans = com.tosin.docprocessor.domain.formatting.CaseTransformPolicy
-                    .applyToSpans(spans, r.min, r.max, transform)
-            }
-            mutated = true
-            element.copy(spans = spans)
-        }
-        if (mutated) {
-            applyMutation(newElements, "change case", coalesceKey = "format:${sel.elementId}")
-        }
-        refreshCharacterFormatState()
-    }
+    fun changeCase(transform: com.tosin.docprocessor.domain.formatting.CaseTransformPolicy.CaseTransform) =
+        characterFormat.changeCase(transform)
 
     /** Arms the Format Painter with the current selection's formatting (WF-D28). */
-    fun activateFormatPainter(sticky: Boolean = false) {
-        val sel = _uiState.value.activeSelection ?: return
-        val snapshot = when (sel) {
-            is DocumentSelection.Range -> {
-                documentElements.firstOrNull { it.id == sel.elementId }
-                    ?.let { it as? DocumentElement.Paragraph }
-                    ?.let {
-                        com.tosin.docprocessor.domain.formatting.FormatPainterPolicy.capture(
-                            it.spans, sel.min, sel.max
-                        )
-                    }
-            }
-
-            is DocumentSelection.Parts -> {
-                val first = sel.parts.firstOrNull() ?: return
-                documentElements.firstOrNull { it.id == first.elementId }
-                    ?.let { it as? DocumentElement.Paragraph }
-                    ?.let {
-                        com.tosin.docprocessor.domain.formatting.FormatPainterPolicy.capture(
-                            it.spans, first.min, first.max
-                        )
-                    }
-            }
-
-            null -> null
-        }
-        if (com.tosin.docprocessor.domain.formatting.FormatPainterPolicy.isApplicable(snapshot)) {
-            formatPainterSnapshot = snapshot
-            formatPainterSticky = sticky
-            _uiState.value = _uiState.value.copy(formatPainterActive = true)
-        }
-    }
+    fun activateFormatPainter(sticky: Boolean = false) = characterFormat.activateFormatPainter(sticky)
 
     /** Applies the armed painter snapshot to the current selection (WF-D28). */
-    fun applyFormatPainter() {
-        val snapshot = formatPainterSnapshot ?: return cancelFormatPainter()
-        val sel = _uiState.value.activeSelection ?: return
-        val parts = when (sel) {
-            is DocumentSelection.Range -> listOf(sel)
-            is DocumentSelection.Parts -> sel.parts
-        }
-        var mutated = false
-        val newElements = documentElements.map { element ->
-            if (element !is DocumentElement.Paragraph) return@map element
-            val ranges = parts.filter { it.elementId == element.id && !it.collapsed }
-            if (ranges.isEmpty()) return@map element
-            var spans = element.spans
-            ranges.forEach { r ->
-                spans = com.tosin.docprocessor.domain.editor.CharacterFormatPolicy
-                    .apply(spans, r.min, r.max, snapshot.patch)
-            }
-            mutated = true
-            element.copy(spans = spans)
-        }
-        if (mutated) {
-            applyMutation(newElements, "format painter", coalesceKey = "format:${sel.elementId}")
-        }
-        if (!formatPainterSticky) cancelFormatPainter() else refreshCharacterFormatState()
-    }
+    fun applyFormatPainter() = characterFormat.applyFormatPainter()
 
-    fun cancelFormatPainter() {
-        formatPainterSnapshot = null
-        formatPainterSticky = false
-        if (_uiState.value.formatPainterActive) {
-            _uiState.value = _uiState.value.copy(formatPainterActive = false)
-        }
-    }
+    fun cancelFormatPainter() = characterFormat.cancelFormatPainter()
 
     /** Document character styles for the gallery (WF-D30). */
     fun characterStyleEntries(): List<com.tosin.docprocessor.domain.formatting.CharacterStylePolicy.CharacterStyleEntry> =
-        com.tosin.docprocessor.domain.formatting.CharacterStylePolicy.catalog(
-            parsedDocument.styles.textStyles
-        )
+        characterFormat.characterStyleEntries()
 
-    fun applyCharacterStyle(entry: com.tosin.docprocessor.domain.formatting.CharacterStylePolicy.CharacterStyleEntry) {
-        applyCharacterFormat(
-            com.tosin.docprocessor.domain.formatting.CharacterStylePolicy.toPatch(entry.style)
-                .copy(characterStyleId = entry.id, characterStyleName = entry.name)
-        )
-    }
+    fun applyCharacterStyle(entry: com.tosin.docprocessor.domain.formatting.CharacterStylePolicy.CharacterStyleEntry) =
+        characterFormat.applyCharacterStyle(entry)
 
     // --- Draft view block commands (WF-B18) ---
 
@@ -1313,19 +1122,19 @@ class EditorViewModel @Inject constructor(
                 var nextSpans = spans
                 // WF-D21: apply pending caret format / clear-formatting to the
                 // freshly inserted range so typed text inherits the toggle.
-                if (pendingCharacterFormat != null || pendingClearFormatting) {
+                if (characterFormat.pendingCharacterFormat != null || characterFormat.pendingClearFormatting) {
                     val inserted = insertedRange(element.spans, nextSpans)
                     if (inserted != null) {
-                        if (pendingClearFormatting) {
+                        if (characterFormat.pendingClearFormatting) {
                             nextSpans = com.tosin.docprocessor.domain.editor.ClearFormattingPolicy
                                 .apply(nextSpans, inserted.first, inserted.second)
                         }
-                        pendingCharacterFormat?.let { patch ->
+                        characterFormat.pendingCharacterFormat?.let { patch ->
                             nextSpans = com.tosin.docprocessor.domain.editor.CharacterFormatPolicy
                                 .apply(nextSpans, inserted.first, inserted.second, patch)
                         }
-                        pendingCharacterFormat = null
-                        pendingClearFormatting = false
+                        characterFormat.pendingCharacterFormat = null
+                        characterFormat.pendingClearFormatting = false
                     }
                 }
                 currentList[index] = element.copy(spans = nextSpans)
