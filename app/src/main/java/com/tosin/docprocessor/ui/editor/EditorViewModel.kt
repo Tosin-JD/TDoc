@@ -186,6 +186,7 @@ class EditorViewModel @Inject constructor(
     )
 
     val characterFormat = CharacterFormatCommands(session, editorPreferences)
+    val paragraphAndListFormat = ParagraphAndListFormatCommands(session)
 
     // Named to match the delegate field tests reflect on; shares the session's state.
     private val `documentElements$delegate` = session.documentElementsState
@@ -360,231 +361,57 @@ class EditorViewModel @Inject constructor(
     /** Applies a paragraph-format patch to the active paragraph selection (WF-E14). */
     fun applyParagraphFormat(
         patch: com.tosin.docprocessor.domain.formatting.ParagraphFormat
-    ) {
-        if (!canEditBlocks() || patch.isEmpty) return
-        val indices = selectedParagraphFormatIndices()
-        if (indices.isEmpty()) return
-        val next = documentElements.mapIndexed { index, element ->
-            if (index !in indices) return@mapIndexed element
-            val style = com.tosin.docprocessor.domain.editor.ParagraphSelectionPolicy
-                .styleOf(element) ?: return@mapIndexed element
-            com.tosin.docprocessor.domain.editor.ParagraphSelectionPolicy.withStyle(
-                element,
-                com.tosin.docprocessor.domain.editor.ParagraphFormatPolicy.apply(style, patch)
-            )
-        }
-        val refreshOutline = patch.outlineLevel !is com.tosin.docprocessor.domain.formatting.CharacterValue.Keep ||
-                patch.styleId !is com.tosin.docprocessor.domain.formatting.CharacterValue.Keep ||
-                patch.styleName !is com.tosin.docprocessor.domain.formatting.CharacterValue.Keep
-        applyMutation(next, "paragraph format", refreshOutline = refreshOutline)
-        refreshParagraphFormatState()
-    }
+    ) = paragraphAndListFormat.applyParagraphFormat(patch)
 
     /** Clears direct paragraph formatting over the active paragraph selection. */
-    fun clearParagraphFormatting() {
-        applyParagraphFormat(com.tosin.docprocessor.domain.formatting.ParagraphFormat.clear())
-    }
+    fun clearParagraphFormatting() = paragraphAndListFormat.clearParagraphFormatting()
 
     /** Increases start-side indentation by the default 0.25in step (WF-E17). */
-    fun increaseIndent() {
-        if (!canEditBlocks()) return
-        val indices = selectedParagraphFormatIndices()
-        if (indices.isEmpty()) return
-        val next = com.tosin.docprocessor.domain.editor.IndentStepPolicy.stepAll(
-            documentElements, indices, com.tosin.docprocessor.domain.formatting.ParagraphFormatUnits.INDENT_STEP_TWIPS
-        )
-        if (next != documentElements) {
-            applyMutation(next, "increase indent", coalesceKey = "indent")
-        }
-        refreshParagraphFormatState()
-    }
+    fun increaseIndent() = paragraphAndListFormat.increaseIndent()
 
     /** Decreases start-side indentation by the default 0.25in step (WF-E17). */
-    fun decreaseIndent() {
-        if (!canEditBlocks()) return
-        val indices = selectedParagraphFormatIndices()
-        if (indices.isEmpty()) return
-        if (!com.tosin.docprocessor.domain.editor.IndentStepPolicy.canDecrease(documentElements, indices)) return
-        val next = com.tosin.docprocessor.domain.editor.IndentStepPolicy.stepAll(
-            documentElements, indices, -com.tosin.docprocessor.domain.formatting.ParagraphFormatUnits.INDENT_STEP_TWIPS
-        )
-        if (next != documentElements) {
-            applyMutation(next, "decrease indent", coalesceKey = "indent")
-        }
-        refreshParagraphFormatState()
-    }
+    fun decreaseIndent() = paragraphAndListFormat.decreaseIndent()
 
     /** Paragraph style gallery entries for the active document (WF-E16). */
     fun paragraphStyleEntries(): List<com.tosin.docprocessor.domain.editor.ParagraphStyleGalleryPolicy.Entry> =
-        com.tosin.docprocessor.domain.editor.ParagraphStyleGalleryPolicy.entries(parsedDocument)
+        paragraphAndListFormat.paragraphStyleEntries()
 
     /** Applies a gallery paragraph style to the active paragraph selection (WF-E16). */
     fun applyParagraphStyle(
         entry: com.tosin.docprocessor.domain.editor.ParagraphStyleGalleryPolicy.Entry
-    ) {
-        if (!canEditBlocks()) return
-        val indices = selectedParagraphFormatIndices()
-        if (indices.isEmpty()) return
-        val next = com.tosin.docprocessor.domain.editor.ParagraphStyleGalleryPolicy.apply(
-            documentElements, indices, entry
-        )
-        if (next != documentElements) {
-            applyMutation(next, "paragraph style", refreshOutline = true)
-        }
-        refreshParagraphFormatState()
-    }
+    ) = paragraphAndListFormat.applyParagraphStyle(entry)
 
     /** Restores the document default paragraph style on the active selection. */
-    fun clearParagraphStyle() {
-        val default = parsedDocument.styles.defaultParagraphStyle
-            ?: com.tosin.docprocessor.domain.document.model.style.ParagraphStyle(
-                styleId = "Normal",
-                styleName = "Normal"
-            )
-        applyParagraphStyle(
-            com.tosin.docprocessor.domain.editor.ParagraphStyleGalleryPolicy.Entry(
-                id = default.styleId ?: "Normal",
-                name = default.styleName ?: "Normal",
-                style = default
-            )
-        )
-    }
+    fun clearParagraphStyle() = paragraphAndListFormat.clearParagraphStyle()
 
     // --- List formatting commands (WF-F6–F17) ---
 
-    /**
-     * Applies one immutable list patch to the active paragraph selection.
-     * All list state changes go through this method and [applyMutation], so
-     * undo/redo, dirty state and autosave behave like every other edit.
-     */
-    fun applyListFormat(patch: com.tosin.docprocessor.domain.formatting.ListFormatPatch) {
-        if (!canEditBlocks() || patch.isEmpty) return
-        val indices = selectedParagraphIndices()
-        if (indices.isEmpty()) return
-        val next = com.tosin.docprocessor.domain.editor.ListFormatPolicy.apply(
-            documentElements, indices, patch
-        )
-        if (next != documentElements) {
-            applyMutation(next, "list format")
-        }
-        refreshListFormatState()
-    }
+    fun applyListFormat(patch: com.tosin.docprocessor.domain.formatting.ListFormatPatch) =
+        paragraphAndListFormat.applyListFormat(patch)
 
-    /** Converts the active paragraph(s) to a bullet/numbered/legal/checklist. */
     fun createList(
         kind: com.tosin.docprocessor.domain.formatting.ListFormatKind,
         template: com.tosin.docprocessor.domain.formatting.ListTemplate? = null
-    ) {
-        val patch = when (kind) {
-            com.tosin.docprocessor.domain.formatting.ListFormatKind.BULLET ->
-                com.tosin.docprocessor.domain.formatting.ListFormatPatch(
-                    kind = kind, template = template
-                        ?: com.tosin.docprocessor.domain.formatting.ListTemplate.BULLETS
-                )
+    ) = paragraphAndListFormat.createList(kind, template)
 
-            com.tosin.docprocessor.domain.formatting.ListFormatKind.NUMBERED ->
-                com.tosin.docprocessor.domain.formatting.ListFormatPatch(
-                    kind = kind, template = template
-                        ?: com.tosin.docprocessor.domain.formatting.ListTemplate.NUMBERS
-                )
+    fun setListTemplate(template: com.tosin.docprocessor.domain.formatting.ListTemplate) =
+        paragraphAndListFormat.setListTemplate(template)
 
-            com.tosin.docprocessor.domain.formatting.ListFormatKind.LEGAL ->
-                com.tosin.docprocessor.domain.formatting.ListFormatPatch(
-                    kind = kind, template = template
-                        ?: com.tosin.docprocessor.domain.formatting.ListTemplate.LEGAL
-                )
+    fun setListStartValue(value: Int) = paragraphAndListFormat.setListStartValue(value)
 
-            com.tosin.docprocessor.domain.formatting.ListFormatKind.CHECKBOX ->
-                com.tosin.docprocessor.domain.formatting.ListFormatPatch(
-                    kind = kind, template = template
-                        ?: com.tosin.docprocessor.domain.formatting.ListTemplate.CHECKBOXES
-                )
+    fun restartListNumbering() = paragraphAndListFormat.restartListNumbering()
 
-            com.tosin.docprocessor.domain.formatting.ListFormatKind.NONE -> return
-        }
-        applyListFormat(patch)
-    }
+    fun continueListFromPrevious() = paragraphAndListFormat.continueListFromPrevious()
 
-    /** Applies a reusable multilevel template (WF-F9). */
-    fun setListTemplate(template: com.tosin.docprocessor.domain.formatting.ListTemplate) {
-        applyListFormat(
-            com.tosin.docprocessor.domain.formatting.ListFormatPatch(
-                template = template,
-                isLegal = template.isLegal
-            )
-        )
-    }
+    fun promoteListItems() = paragraphAndListFormat.promoteListItems()
 
-    /** Sets the start value of the selected list items (WF-F12). */
-    fun setListStartValue(value: Int) {
-        applyListFormat(
-            com.tosin.docprocessor.domain.formatting.ListFormatPatch(
-                startValue = value.coerceAtLeast(1), restart = true
-            )
-        )
-    }
+    fun demoteListItems() = paragraphAndListFormat.demoteListItems()
 
-    /** Restarts numbering at the selected item (WF-F10). */
-    fun restartListNumbering() {
-        applyListFormat(com.tosin.docprocessor.domain.formatting.ListFormatPatch(restart = true))
-    }
+    fun changeListIndent(deltaPoints: Float) = paragraphAndListFormat.changeListIndent(deltaPoints)
 
-    /** Continues numbering from the list immediately before the selection (WF-F11). */
-    fun continueListFromPrevious() {
-        val indices = selectedParagraphIndices()
-        val first = indices.minOrNull() ?: return
-        val previousId = documentElements.take(first).asReversed().firstNotNullOfOrNull { element ->
-            (element as? DocumentElement.Paragraph)?.listInfo?.listId
-        } ?: return
-        applyListFormat(
-            com.tosin.docprocessor.domain.formatting.ListFormatPatch(
-                continueFromListId = previousId, restart = false
-            )
-        )
-    }
+    fun toggleListCheckbox() = paragraphAndListFormat.toggleListCheckbox()
 
-    /** Promotes (moves out) selected list items by one level (WF-F16). */
-    fun promoteListItems() {
-        applyListFormat(com.tosin.docprocessor.domain.formatting.ListFormatPatch(levelDelta = -1))
-    }
-
-    /** Demotes (moves in) selected list items by one level (WF-F16). */
-    fun demoteListItems() {
-        applyListFormat(com.tosin.docprocessor.domain.formatting.ListFormatPatch(levelDelta = 1))
-    }
-
-    /** Increases/decreases list indentation in points (WF-F15). */
-    fun changeListIndent(deltaPoints: Float) {
-        applyListFormat(
-            com.tosin.docprocessor.domain.formatting.ListFormatPatch(
-                indentDeltaPoints = deltaPoints
-            )
-        )
-    }
-
-    /** Toggles checkbox state for selected checkbox items (WF-F14). */
-    fun toggleListCheckbox() {
-        val current = _uiState.value.listFormat?.isChecked == true
-        applyListFormat(
-            com.tosin.docprocessor.domain.formatting.ListFormatPatch(checked = !current, kind = null)
-        )
-    }
-
-    /** Removes list formatting but keeps every text span (WF-F17). */
-    fun removeListFormatting() {
-        if (!canEditBlocks()) return
-        val indices = selectedParagraphIndices()
-        if (indices.isEmpty()) return
-        val next = com.tosin.docprocessor.domain.editor.ListFormatPolicy.removeListFormatting(
-            documentElements, indices,
-            com.tosin.docprocessor.domain.formatting.ListFormatPatch(
-                kind = com.tosin.docprocessor.domain.formatting.ListFormatKind.NONE,
-                indentPoints = 0f
-            )
-        )
-        if (next != documentElements) applyMutation(next, "remove list formatting")
-        refreshListFormatState()
-    }
+    fun removeListFormatting() = paragraphAndListFormat.removeListFormatting()
 
     /** Change-case transform over the selection (WF-D29). */
     fun changeCase(transform: com.tosin.docprocessor.domain.formatting.CaseTransformPolicy.CaseTransform) =
