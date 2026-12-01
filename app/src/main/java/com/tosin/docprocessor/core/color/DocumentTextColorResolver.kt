@@ -63,6 +63,7 @@ object DocumentTextColorResolver {
                 val b = hex[2].digitToInt(16) * 17
                 argb(0xFF, r, g, b)
             }
+
             6 -> argb(0xFF, hexValue(hex, 0), hexValue(hex, 2), hexValue(hex, 4))
             8 -> argb(hexValue(hex, 0), hexValue(hex, 2), hexValue(hex, 4), hexValue(hex, 6))
             else -> null
@@ -159,6 +160,10 @@ object DocumentTextColorResolver {
     ): Int? {
         val parsed = source ?: return null
         if (((parsed ushr 24) and 0xFF) == 0) return null
+        // A fill identical to the effective background is "no paint" — nudging
+        // it to FILL_MIN_CONTRAST would turn an invisible authored fill into a
+        // visible grey rect (e.g. white table shading on a white page).
+        if ((parsed and 0x00FFFFFF) == (backgroundArgb and 0x00FFFFFF)) return null
         if (contrastRatio(parsed, backgroundArgb) >= FILL_MIN_CONTRAST) return parsed
         return adjustUntilReadable(parsed, backgroundArgb, FILL_MIN_CONTRAST, lighten = darkMode)
     }

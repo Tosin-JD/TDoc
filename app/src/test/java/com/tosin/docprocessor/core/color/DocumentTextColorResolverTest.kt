@@ -2,6 +2,7 @@ package com.tosin.docprocessor.core.color
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,7 +48,7 @@ class DocumentTextColorResolverTest {
         assertNotEquals(0xFF202020.toInt(), resolved)
         assertTrue(
             DocumentTextColorResolver.contrastRatio(resolved, tokens.pageBackground) >=
-                DocumentTextColorResolver.MIN_CONTRAST
+                    DocumentTextColorResolver.MIN_CONTRAST
         )
     }
 
@@ -59,7 +60,7 @@ class DocumentTextColorResolverTest {
         assertNotEquals(0xFFFFFFFF.toInt(), resolved)
         assertTrue(
             DocumentTextColorResolver.contrastRatio(resolved, lightTokens.pageBackground) >=
-                DocumentTextColorResolver.MIN_CONTRAST
+                    DocumentTextColorResolver.MIN_CONTRAST
         )
     }
 
@@ -79,7 +80,7 @@ class DocumentTextColorResolverTest {
         assertEquals(0x80, (resolved ushr 24) and 0xFF)
         assertTrue(
             DocumentTextColorResolver.contrastRatio(resolved, lightTokens.pageBackground) >=
-                DocumentTextColorResolver.MIN_CONTRAST
+                    DocumentTextColorResolver.MIN_CONTRAST
         )
     }
 
@@ -103,6 +104,34 @@ class DocumentTextColorResolverTest {
         val resolved = DocumentTextColorResolver.resolveTextColor("#00FFFFFF", lightTokens, darkMode = false)
 
         assertEquals(lightTokens.contentText, resolved)
+    }
+
+    @Test
+    fun `resolveBackgroundColor treats a fill matching the page background as no paint`() {
+        val lightTokens = DocumentColorTokens.Light
+
+        assertNull(
+            DocumentTextColorResolver.resolveBackgroundColor(
+                "#FFFFFF", lightTokens, darkMode = false, lightTokens.pageBackground
+            )
+        )
+        assertNull(
+            DocumentTextColorResolver.resolveBackgroundColorArgb(
+                0xFFFFFFFF.toInt(), lightTokens, darkMode = false, lightTokens.pageBackground
+            )
+        )
+    }
+
+    @Test
+    fun `resolveBackgroundColor still nudges near-background fills`() {
+        val lightTokens = DocumentColorTokens.Light
+
+        val resolved = DocumentTextColorResolver.resolveBackgroundColor(
+            "#F0F0F0", lightTokens, darkMode = false, lightTokens.pageBackground
+        )
+
+        assertTrue(resolved != null)
+        assertNotEquals(0xFFF0F0F0.toInt(), resolved)
     }
 
     @Test
