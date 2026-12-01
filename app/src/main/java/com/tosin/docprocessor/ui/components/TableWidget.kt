@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.text.AnnotatedString
 import com.tosin.docprocessor.domain.model.DocumentElement
+import com.tosin.docprocessor.domain.typography.TypographyMode
 import com.tosin.docprocessor.ui.components.table.TableUiMapper
 import com.tosin.docprocessor.ui.components.table.model.TableCellUi
 
@@ -16,7 +17,8 @@ public fun TableWidget(
     table: DocumentElement.Table,
     showGridlines: Boolean = true,
     isEditable: Boolean = false,
-    onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null
+    onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
+    typographyMode: TypographyMode = TypographyMode.PRINT
 ) {
     val mapper = remember { TableUiMapper() }
     val model = remember(table) { mapper.map(table) }
@@ -24,7 +26,8 @@ public fun TableWidget(
         model = model,
         showGridlines = showGridlines,
         isEditable = isEditable,
-        onCellEdit = onCellEdit
+        onCellEdit = onCellEdit,
+        typographyMode = typographyMode
     )
 }
 

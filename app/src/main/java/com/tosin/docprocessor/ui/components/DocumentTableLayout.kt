@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.tosin.docprocessor.core.color.DocumentColorTokens
 import com.tosin.docprocessor.core.color.DocumentTextColorResolver
 import com.tosin.docprocessor.domain.document.model.style.VerticalCellAlign
+import com.tosin.docprocessor.domain.typography.TypographyMode
 import com.tosin.docprocessor.ui.components.table.TableColumnSizer
 import com.tosin.docprocessor.ui.components.table.TableLayoutConfig
 import com.tosin.docprocessor.ui.components.table.model.CellTextAlignment
@@ -50,7 +51,8 @@ public fun DocumentTable(
     config: TableLayoutConfig = TableLayoutConfig.Default,
     showGridlines: Boolean = true,
     isEditable: Boolean = false,
-    onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null
+    onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
+    typographyMode: TypographyMode = TypographyMode.PRINT
 ) {
     if (model.isEmpty) return
 
@@ -122,7 +124,8 @@ public fun DocumentTable(
                     isDarkMode = isDarkMode,
                     showGridlines = showGridlines,
                     isEditable = isEditable,
-                    onCellEdit = onCellEdit
+                    onCellEdit = onCellEdit,
+                    typographyMode = typographyMode
                 )
             }
         }
@@ -144,7 +147,8 @@ internal fun TableGrid(
     isDarkMode: Boolean,
     showGridlines: Boolean = true,
     isEditable: Boolean = false,
-    onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null
+    onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
+    typographyMode: TypographyMode = TypographyMode.PRINT
 ) {
     val placements = remember(model, columnWidthsDp.size) {
         buildList {
@@ -179,7 +183,8 @@ internal fun TableGrid(
                     tokens = tokens,
                     isDarkMode = isDarkMode,
                     isEditable = isEditable && placement.cell.isCellEditable && onCellEdit != null,
-                    onCellEdit = onCellEdit
+                    onCellEdit = onCellEdit,
+                    typographyMode = typographyMode
                 )
             }
         },

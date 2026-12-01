@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.tosin.docprocessor.core.color.DocumentColorTokens
 import com.tosin.docprocessor.core.color.DocumentTextColorResolver
 import com.tosin.docprocessor.domain.document.model.style.TableBorderSide
+import com.tosin.docprocessor.domain.typography.TypographyMode
 import com.tosin.docprocessor.ui.editor.renderer.AnnotatedStringMappers
 import com.tosin.docprocessor.ui.editor.renderer.ThumbTextField
 
@@ -35,17 +36,21 @@ internal fun CellText(
     tokens: DocumentColorTokens,
     isDarkMode: Boolean,
     isEditable: Boolean = false,
-    onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null
+    onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
+    typographyMode: TypographyMode = TypographyMode.PRINT
 ) {
     val cell = placement.cell
     // Effective local background for contrast: cell fill → table fill → page.
     val cellBackgroundArgb = cell.backgroundColorSource
         ?.let { DocumentTextColorResolver.resolveBackgroundColor(it, tokens, isDarkMode) }
         ?: tokens.pageBackground
-    val annotated: AnnotatedString? = remember(cell.spans, tokens, isDarkMode, cellBackgroundArgb) {
+    val annotated: AnnotatedString? = remember(
+        cell.spans, tokens, isDarkMode, cellBackgroundArgb, typographyMode
+    ) {
         if (cell.spans.isEmpty()) null
         else AnnotatedStringMappers.spansToAnnotatedString(
-            cell.spans, tokens, isDarkMode, cellBackgroundArgb
+            cell.spans, tokens, isDarkMode, cellBackgroundArgb,
+            mode = typographyMode
         )
     }
     val fallbackColor = Color(

@@ -23,6 +23,8 @@ import com.tosin.docprocessor.domain.formatting.CharacterFormat
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.typography.FontFamilyResolver
 import com.tosin.docprocessor.domain.typography.FontSizePolicy
+import com.tosin.docprocessor.domain.typography.MobileTypographyPolicy
+import com.tosin.docprocessor.domain.typography.TypographyMode
 import com.tosin.docprocessor.ui.theme.toComposeFontFamily
 
 object AnnotatedStringMappers {
@@ -54,10 +56,14 @@ object AnnotatedStringMappers {
         spans: List<TextSpan>,
         tokens: DocumentColorTokens,
         isDarkMode: Boolean,
-        backgroundArgb: Int = tokens.pageBackground
+        backgroundArgb: Int = tokens.pageBackground,
+        mode: TypographyMode = TypographyMode.PRINT,
+        scale: Float = 1f
     ): AnnotatedString = buildAnnotatedString {
         spans.forEach { span ->
-            withStyle(span.toComposeStyle(tokens, isDarkMode, backgroundArgb)) { append(span.text) }
+            withStyle(span.toComposeStyle(tokens, isDarkMode, backgroundArgb, mode, scale)) {
+                append(span.text)
+            }
         }
     }
 
@@ -167,7 +173,9 @@ object AnnotatedStringMappers {
     private fun TextSpan.toComposeStyle(
         tokens: DocumentColorTokens,
         isDarkMode: Boolean,
-        backgroundArgb: Int = tokens.pageBackground
+        backgroundArgb: Int = tokens.pageBackground,
+        mode: TypographyMode = TypographyMode.PRINT,
+        scale: Float = 1f
     ): SpanStyle {
         val highlightArgb = highlightColor?.let {
             DocumentTextColorResolver.resolveHighlightColor(it, tokens, isDarkMode, backgroundArgb)
@@ -206,7 +214,14 @@ object AnnotatedStringMappers {
             fontFamily = fontResolver.resolve(
                 fontFamily ?: fontHAnsi ?: fontEastAsia ?: fontComplexScript
             ).toComposeFontFamily(),
-            fontSize = fontSize?.let { FontSizePolicy.toComposeSpValue(it).sp } ?: TextUnit.Unspecified,
+            fontSize = fontSize?.let { points ->
+                val sp = if (mode == TypographyMode.MOBILE_REFLOW) {
+                    MobileTypographyPolicy.toComposeSpValue(points, scale)
+                } else {
+                    FontSizePolicy.toComposeSpValue(points, scale)
+                }
+                sp.sp
+            } ?: TextUnit.Unspecified,
             textDecoration = when {
                 decorations.isEmpty() -> null
                 decorations.size == 1 -> decorations.single()

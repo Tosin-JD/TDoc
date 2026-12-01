@@ -87,7 +87,8 @@ public fun DocumentElementRenderer(
                 onSetCellTextWrap = { nowrap -> viewModel.setTableCellTextWrap(nowrap = nowrap) },
                 onSetTableAlignment = { viewModel.setTableAlignment(it) },
                 onSetTableAnchorKind = { viewModel.setTableAnchorKind(it) }
-            )
+            ),
+            typographyMode = TypographyMode.MOBILE_REFLOW
         )
 
         is DocumentElement.Image -> ImageElementEditor(
