@@ -196,6 +196,33 @@ class ContentReferenceCommands(
         }
     }
 
+    /** Edits an existing review comment while preserving its identity and metadata. */
+    fun updateComment(commentId: String, text: String) {
+        support.mutateRichDocument("edit comment") { doc ->
+            val comment = doc.comments[commentId] ?: return@mutateRichDocument doc
+            doc.copy(comments = doc.comments + (commentId to comment.copy(
+                text = text,
+                blocks = listOf(BlockNode.Paragraph(support.textToInlines(text))),
+                editedAt = java.time.Instant.now().toString()
+            )))
+        }
+    }
+
+    fun deleteComment(commentId: String) {
+        support.mutateRichDocument("delete comment") { doc ->
+            doc.copy(
+                comments = doc.comments - commentId,
+                blocks = BlockTreeMapper.removeInlines(doc.blocks) { node ->
+                    (node is InlineNode.CommentBoundary && node.commentId == commentId) ||
+                            (node is InlineNode.CommentReference && node.commentId == commentId)
+                }
+            )
+        }
+    }
+
+    fun commentDescriptors(): List<com.tosin.docprocessor.domain.document.model.CommentDefinition> =
+        session.parsedDocument.comments.values.sortedBy { it.id }
+
     /** Inserts a citation at the active paragraph (WF-L16). */
     fun insertCitation(sourceKey: String, displayText: String? = null, pageNumber: String? = null) {
         val key = sourceKey.trim()

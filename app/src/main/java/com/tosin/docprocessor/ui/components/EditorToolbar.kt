@@ -15,11 +15,21 @@ import androidx.compose.material.icons.filled.FormatAlignRight
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatColorText
 import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.material.icons.filled.FormatIndentDecrease
+import androidx.compose.material.icons.filled.FormatIndentIncrease
+import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.FormatPaint
+import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,6 +47,23 @@ fun EditorToolbar(
     onUnderlineClick: () -> Unit,
     onAlignmentClick: (String) -> Unit,
     onFontFeaturesClick: () -> Unit,
+    onStrikethroughClick: () -> Unit = {},
+    onFormatPainterClick: () -> Unit = {},
+    onBulletListClick: () -> Unit = {},
+    onNumberedListClick: () -> Unit = {},
+    onListOptionsClick: () -> Unit = {},
+    onParagraphFormatClick: () -> Unit = {},
+    onPictureFormatClick: () -> Unit = {},
+    onIncreaseIndentClick: () -> Unit = {},
+    onDecreaseIndentClick: () -> Unit = {},
+    canDecreaseIndent: Boolean = true,
+    boldActive: Boolean = false,
+    italicActive: Boolean = false,
+    underlineActive: Boolean = false,
+    strikethroughActive: Boolean = false,
+    painterActive: Boolean = false,
+    bulletListActive: Boolean = false,
+    numberedListActive: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var showAlignmentMenu by remember { mutableStateOf(false) }
@@ -54,15 +81,70 @@ fun EditorToolbar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBoldClick) {
-                Icon(Icons.Default.FormatBold, contentDescription = "Bold")
+                Icon(
+                    Icons.Default.FormatBold,
+                    contentDescription = "Bold",
+                    tint = if (boldActive) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                )
             }
             IconButton(onClick = onItalicClick) {
-                Icon(Icons.Default.FormatItalic, contentDescription = "Italic")
+                Icon(
+                    Icons.Default.FormatItalic,
+                    contentDescription = "Italic",
+                    tint = if (italicActive) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                )
             }
             IconButton(onClick = onUnderlineClick) {
-                Icon(Icons.Default.FormatUnderlined, contentDescription = "Underline")
+                Icon(
+                    Icons.Default.FormatUnderlined,
+                    contentDescription = "Underline",
+                    tint = if (underlineActive) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                )
             }
-            
+            IconButton(onClick = onStrikethroughClick) {
+                Icon(
+                    Icons.Default.FormatStrikethrough,
+                    contentDescription = "Strikethrough",
+                    tint = if (strikethroughActive) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                )
+            }
+            IconButton(onClick = onFormatPainterClick) {
+                Icon(
+                    Icons.Default.FormatPaint,
+                    contentDescription = "Format Painter",
+                    tint = if (painterActive) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                )
+            }
+            IconButton(onClick = onBulletListClick) {
+                Icon(
+                    Icons.Default.FormatListBulleted,
+                    contentDescription = "Bullet list",
+                    tint = if (bulletListActive) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                )
+            }
+            IconButton(onClick = onNumberedListClick) {
+                Icon(
+                    Icons.Default.FormatListNumbered,
+                    contentDescription = "Numbered list",
+                    tint = if (numberedListActive) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                )
+            }
+            IconButton(onClick = onListOptionsClick) {
+                Icon(Icons.Default.ArrowDropDown, contentDescription = "List options")
+            }
+            IconButton(onClick = onIncreaseIndentClick) {
+                Icon(Icons.Default.FormatIndentIncrease, contentDescription = "Increase indent")
+            }
+            IconButton(onClick = onDecreaseIndentClick, enabled = canDecreaseIndent) {
+                Icon(Icons.Default.FormatIndentDecrease, contentDescription = "Decrease indent")
+            }
+            IconButton(onClick = onParagraphFormatClick) {
+                Icon(Icons.Default.Notes, contentDescription = "Paragraph format")
+            }
+            IconButton(onClick = onPictureFormatClick) {
+                Icon(Icons.Default.Image, contentDescription = "Picture format")
+            }
+
             Box {
                 IconButton(onClick = { showAlignmentMenu = true }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -21,7 +21,10 @@ class OdtParagraphParser(
     private val textNs = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
     private val xlinkNs = "http://www.w3.org/1999/xlink"
 
-    fun parseParagraph(element: Element, listInfo: com.tosin.docprocessor.data.parser.internal.models.ListInfo? = null): List<DocumentElement> {
+    fun parseParagraph(
+        element: Element,
+        listInfo: com.tosin.docprocessor.data.parser.internal.models.ListInfo? = null
+    ): List<DocumentElement> {
         val spans = mutableListOf<TextSpan>()
         val extraElements = mutableListOf<DocumentElement>()
         collectSpans(element, spans, extraElements)
@@ -49,6 +52,11 @@ class OdtParagraphParser(
         return listOf(paragraph) + extraElements
     }
 
+    /**
+     * Only an authored `text:list-label` is a literal label. When absent the
+     * marker is left null so [com.tosin.docprocessor.domain.editor.ListNumberingPolicy]
+     * can compute it from the list metadata instead of a stale parser-time value.
+     */
     private fun listItemLabel(paragraph: Element): String? {
         val listItem = paragraph.parentNode as? Element ?: return null
         if (listItem.localName != "list-item" || listItem.namespaceURI != textNs) return null
@@ -62,9 +70,17 @@ class OdtParagraphParser(
     }
 
     fun parseHeader(element: Element): DocumentElement.SectionHeader {
-        val text = element.textContent.orEmpty().trim()
         val level = element.getAttributeNS(textNs, "outline-level").toIntOrNull() ?: 1
-        return DocumentElement.SectionHeader(text = text, level = level)
+        val spans = mutableListOf<TextSpan>()
+        // Notes/images nested in a heading stay dropped, as before; only the
+        // run formatting is now preserved.
+        collectSpans(element, spans, mutableListOf())
+        val headingSpans = TextSpan.trimEdgeWhitespace(spans)
+        return DocumentElement.SectionHeader(
+            text = headingSpans.joinToString("") { it.text },
+            level = level,
+            spans = headingSpans
+        )
     }
 
     private fun collectSpans(
@@ -84,6 +100,7 @@ class OdtParagraphParser(
                         output += styledSpan(text, inheritedStyle, hyperlink)
                     }
                 }
+
                 Node.ELEMENT_NODE -> {
                     val element = child as Element
                     when (element.localName) {
@@ -91,10 +108,12 @@ class OdtParagraphParser(
                             val styleName = element.getAttributeNS(textNs, "style-name")
                             collectSpans(element, output, extraElements, styles[styleName] ?: inheritedStyle, hyperlink)
                         }
+
                         "s" -> {
                             val count = element.getAttributeNS(textNs, "c").toIntOrNull() ?: 1
                             output += styledSpan(" ".repeat(count), inheritedStyle, hyperlink)
                         }
+
                         "tab" -> output += styledSpan("\t", inheritedStyle, hyperlink)
                         "line-break" -> output += styledSpan("\n", inheritedStyle, hyperlink)
                         "a" -> {
@@ -105,13 +124,15 @@ class OdtParagraphParser(
                             )
                             collectSpans(element, output, extraElements, inheritedStyle, link)
                         }
+
                         "footnote", "endnote" -> {
                             val kind = if (element.localName == "footnote")
                                 com.tosin.docprocessor.data.parser.internal.models.NoteKind.FOOTNOTE
                             else
                                 com.tosin.docprocessor.data.parser.internal.models.NoteKind.ENDNOTE
 
-                            val body = element.getElementsByTagNameNS(textNs, "${element.localName}-body").item(0) as? Element
+                            val body =
+                                element.getElementsByTagNameNS(textNs, "${element.localName}-body").item(0) as? Element
                             val text = body?.textContent?.trim().orEmpty()
                             extraElements += DocumentElement.Note(
                                 info = NoteInfo(
@@ -121,8 +142,10 @@ class OdtParagraphParser(
                                 )
                             )
                         }
+
                         "annotation" -> {
-                            val author = element.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/", "creator").item(0)?.textContent
+                            val author = element.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/", "creator")
+                                .item(0)?.textContent
                             val text = element.textContent.trim()
                             extraElements += DocumentElement.Comment(
                                 info = CommentInfo(
@@ -132,6 +155,7 @@ class OdtParagraphParser(
                                 )
                             )
                         }
+
                         "frame" -> imageParser.parseImage(element)?.let(extraElements::add)
                         else -> collectSpans(element, output, extraElements, inheritedStyle, hyperlink)
                     }

@@ -1,6 +1,10 @@
 package com.tosin.docprocessor.domain.pagination
 
 import com.tosin.docprocessor.data.parser.internal.models.SectionProperties
+import com.tosin.docprocessor.domain.document.model.Units
+import com.tosin.docprocessor.domain.document.model.style.CellBorders
+import com.tosin.docprocessor.domain.document.model.style.LineNumbering
+import com.tosin.docprocessor.domain.document.model.style.LineNumberRestart
 import com.tosin.docprocessor.domain.model.layout.PageDimensions
 
 /**
@@ -28,13 +32,33 @@ class SectionResolver {
         return PageDimensions(
             width = width,
             height = height,
-            marginLeft = (section.margins.left?.let { twipsToPt(it) } ?: 72f) + (section.gutter?.let { twipsToPt(it) } ?: 0f),
+            marginLeft = (section.margins.left?.let { twipsToPt(it) } ?: 72f) + (section.gutter?.let { twipsToPt(it) }
+                ?: 0f),
             marginTop = section.margins.top?.let { twipsToPt(it) } ?: 72f,
             marginRight = section.margins.right?.let { twipsToPt(it) } ?: 72f,
             marginBottom = section.margins.bottom?.let { twipsToPt(it) } ?: 72f,
             headerEdgePt = section.headerEdge?.let { twipsToPt(it) } ?: 36f,
             footerEdgePt = section.footerEdge?.let { twipsToPt(it) } ?: 36f,
-            pageBackground = section.pageBackground
+            pageBackground = section.pageBackground,
+            verticalAlign = section.verticalAlign,
+            columnCount = section.columnCount?.takeIf { it > 1 } ?: 1,
+            columnSpacingPt = section.columnSpacing?.let { twipsToPt(it) } ?: 0f,
+            columnWidthsPt = section.columnWidths.mapNotNull { it?.let(::twipsToPt) },
+            pageBorders = section.pageBorders,
+            pageBorderOffset = section.pageBorderOffset,
+            lineNumbering = section.lineNumberingCountBy?.let {
+                LineNumbering(
+                    countBy = it.takeIf { value -> value > 0 } ?: 1,
+                    start = section.lineNumberingStart ?: 1,
+                    distancePoints = section.lineNumberingDistance?.let { d -> Units.twipsToPoints(d) },
+                    restart = LineNumberRestart.fromString(section.lineNumberingRestart)
+                )
+            },
+            lineNumberingDistancePt = section.lineNumberingDistance?.let { twipsToPt(it) } ?: 0f,
+            docGridLinePitchPt = section.docGridLinePitch?.takeIf { it > 0 }?.let { twipsToPt(it) } ?: 0f,
+            docGridCharSpacePt = section.docGridCharSpace?.takeIf { it > 0 }?.let { twipsToPt(it) } ?: 0f,
+            hasDifferentFirstPage = section.hasDifferentFirstPage,
+            hasDifferentEvenOdd = section.hasDifferentEvenOdd
         )
     }
 }

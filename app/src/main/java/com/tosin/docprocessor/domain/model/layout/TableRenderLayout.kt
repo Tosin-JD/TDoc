@@ -3,6 +3,7 @@ package com.tosin.docprocessor.domain.model.layout
 import android.text.StaticLayout
 import com.tosin.docprocessor.domain.document.model.style.CellBorders
 import com.tosin.docprocessor.domain.document.model.style.VerticalCellAlign
+import com.tosin.docprocessor.domain.model.DocumentElement
 
 data class TableRenderLayout(
     val columnCount: Int,
@@ -47,5 +48,17 @@ data class TableCellLayout(
     /** Explicit cell padding/margins in points. */
     val margins: CellBorders? = null,
     /** Vertical alignment within cell. */
-    val verticalAlignment: VerticalCellAlign = VerticalCellAlign.TOP
+    val verticalAlignment: VerticalCellAlign = VerticalCellAlign.TOP,
+    /**
+     * Drawing elements extracted from the cell's inline content (WF-T7),
+     * stacked below the text flow inside the cell's padding box.
+     */
+    val drawings: List<CellDrawing> = emptyList()
+)
+
+/** A drawable object inside a table cell with resolved geometry in points. */
+data class CellDrawing(
+    val element: DocumentElement,
+    val widthPt: Float,
+    val heightPt: Float
 )

@@ -60,6 +60,8 @@ dependencies {
     implementation(libs.androidx.compose.foundation.layout)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // Real org.json for unit tests: android.jar stubs throw "not mocked".
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
@@ -73,4 +75,33 @@ dependencies {
     implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
 
+    // jsoup: pure-Java HTML5 parser for .html/.htm import (WF-A7). No Android or
+    // network dependencies, so unit tests run it unmodified on the JVM.
+    implementation(libs.jsoup)
+
+}
+
+tasks.register("checkFileLineCounts") {
+    group = "verification"
+    description = "Fails when a tracked source or documentation file in scope exceeds 300 lines."
+    doLast {
+        val sources = fileTree("src") { include("**/*.kt") }
+        val docs = fileTree(rootDir) {
+            // Planning files TODO1.md/TODOO2.md are intentionally out of scope.
+            include(
+                "README.md",
+                "parser_progress.md",
+                "render_progress.md",
+                "docs/**/*.md",
+                "zz_plan/**/*.md"
+            )
+            exclude("**/build/**", ".gradle/**")
+        }
+        val oversized = (sources + docs)
+            .filter { it.isFile && it.readLines().size > 300 }
+            .map { "${it.relativeTo(rootDir).path}: ${it.readLines().size}" }
+        require(oversized.isEmpty()) {
+            "Files over 300 lines:\n" + oversized.joinToString(separator = "\n")
+        }
+    }
 }

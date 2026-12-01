@@ -63,6 +63,25 @@ class DocxThemeResolver private constructor(
             color(style.colorTheme, style.colorThemeTint, style.colorThemeShade)
                 ?.let { result = result.copy(color = it) }
         }
+        result.shading?.let { result = result.copy(shading = resolveShading(it)) }
+        return result
+    }
+
+    /**
+     * Resolves `w:shd` theme references (`themeFill`/`themeColor` + tint/shade,
+     * R-07) into concrete colours, keeping the theme tokens for export.
+     */
+    fun resolveShading(shading: com.tosin.docprocessor.domain.document.model.style.Shading):
+            com.tosin.docprocessor.domain.document.model.style.Shading {
+        var result = shading
+        if (result.fill == null && result.themeFill != null) {
+            color(result.themeFill, result.themeFillTint, result.themeFillShade)
+                ?.let { result = result.copy(fill = it) }
+        }
+        if (result.color == null && result.themeColor != null) {
+            color(result.themeColor, result.themeColorTint, result.themeColorShade)
+                ?.let { result = result.copy(color = it) }
+        }
         return result
     }
 

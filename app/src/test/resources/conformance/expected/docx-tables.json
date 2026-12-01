@@ -1,0 +1,32 @@
+{
+  "blockCount": 2,
+  "noteCount": 0,
+  "format": "DOCX",
+  "parseError": "",
+  "textLength": 21,
+  "packagePartCount": 7,
+  "opaqueNodeCount": 0,
+  "mediaPartCount": 0,
+  "commentCount": 0,
+  "styleIds": [
+    "Heading1",
+    "Heading2",
+    "Heading3",
+    "Normal",
+    "TableGrid"
+  ],
+  "diagnostics": ["INFO|-|w:tbl"],
+  "textHash": "12f2fdf9fea5800ab5346cf922adac06d313dfa60c8d3da27523ee212d9bc2e1",
+  "sectionCount": 1,
+  "resourceCount": 0,
+  "compatibility": "RENDERED_SUPPORTED",
+  "elementTypeCounts": {
+    "Text": 4,
+    "Table": 1,
+    "TableCell": 4,
+    "SectionBreak": 1,
+    "Paragraph": 4,
+    "TableRow": 2
+  },
+  "headerFooterCount": 0
+}

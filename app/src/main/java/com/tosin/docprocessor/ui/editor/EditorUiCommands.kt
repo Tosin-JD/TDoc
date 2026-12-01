@@ -13,7 +13,12 @@ class EditorUiCommands(
     private val readOnlyMessage: String
 ) {
     fun setViewMode(viewMode: ViewMode) {
-        session._uiState.value = session._uiState.value.copy(viewMode = viewMode)
+        // A focus id from the previous surface is never valid after a view
+        // switch, including Mobile -> Print -> Mobile.
+        session._uiState.value = session._uiState.value.copy(
+            viewMode = viewMode,
+            focusedElementId = null
+        )
         // Print-only state must not leak into non-print surfaces.
         if (viewMode != ViewMode.PRINT) {
             session._uiState.value = session._uiState.value.copy(
@@ -28,10 +33,6 @@ class EditorUiCommands(
 
     fun toggleFocusMode() {
         session._uiState.value = session._uiState.value.copy(isFocusMode = !session._uiState.value.isFocusMode)
-    }
-
-    fun setSplitView(enabled: Boolean) {
-        session._uiState.value = session._uiState.value.copy(splitView = enabled)
     }
 
     fun toggleFormattingMarks() {
@@ -81,14 +82,34 @@ class EditorUiCommands(
         }
         val nextMode = if (state.editorMode == EditorMode.EDIT) EditorMode.PREVIEW else EditorMode.EDIT
         val leavingEdit = state.editorMode == EditorMode.EDIT && nextMode == EditorMode.PREVIEW
+        if (leavingEdit) session.clearPendingCharacterFormat()
         session._uiState.value = state.copy(
             editorMode = nextMode,
             activeEditingElementId = if (leavingEdit) null else state.activeEditingElementId,
             activeSelection = if (leavingEdit) null else state.activeSelection,
             pendingFocusElementId = if (leavingEdit) null else state.pendingFocusElementId,
             pendingFocusOffset = if (leavingEdit) 0 else state.pendingFocusOffset,
-            pendingSelectAllElementId = if (leavingEdit) null else state.pendingSelectAllElementId
+            pendingSelectAllElementId = if (leavingEdit) null else state.pendingSelectAllElementId,
+            focusedElementId = if (leavingEdit) null else state.focusedElementId
         )
+    }
+
+    /** Tracks which editable block owns keyboard focus for chrome such as drag handles. */
+    fun setFocusedElement(elementId: String?) {
+        if (session._uiState.value.focusedElementId != elementId) {
+            session._uiState.value = session._uiState.value.copy(focusedElementId = elementId)
+        }
+    }
+
+    /**
+     * Clears focus only if [elementId] still owns it. Focus transitions can
+     * deliver the new field's `true` before the old field's `false`; an
+     * id-scoped clear prevents that stale blur from hiding the new handle.
+     */
+    fun clearFocusedElement(elementId: String) {
+        if (session._uiState.value.focusedElementId == elementId) {
+            session._uiState.value = session._uiState.value.copy(focusedElementId = null)
+        }
     }
 
     fun enterEditMode() {

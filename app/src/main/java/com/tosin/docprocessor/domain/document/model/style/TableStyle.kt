@@ -2,6 +2,56 @@ package com.tosin.docprocessor.domain.document.model.style
 
 enum class VerticalCellAlign { TOP, CENTER, BOTTOM }
 
+/** Cell text wrapping behaviour (WF-H16). */
+enum class TextWrap { AUTO, NO_WRAP, WRAP }
+
+// --- Table anchoring / positioning (WF-H17) ---
+
+enum class TableAnchorKind { INLINE, FLOAT_LEFT, FLOAT_RIGHT, ABSOLUTE }
+enum class TableHPosition { LEFT, CENTER, RIGHT }
+enum class TableVPosition { TOP, CENTER, BOTTOM }
+enum class TableRelativeTo { PAGE, MARGIN, CHARACTER, LINE }
+
+data class TablePosition(
+    val horizontal: TableHPosition = TableHPosition.LEFT,
+    val vertical: TableVPosition = TableVPosition.TOP,
+    val relativeTo: TableRelativeTo = TableRelativeTo.PAGE,
+    /** Horizontal offset in points from [relativeTo]. */
+    val marginLeft: Double? = null,
+    /** Vertical offset in points from [relativeTo]. */
+    val marginTop: Double? = null
+)
+
+/**
+ * Table anchor/position model (WF-H17). INLINE is the default flow behaviour;
+ * the float kinds preserve the flow position but offset the paint. Renderers
+ * may display floats as inline when the pipeline cannot reflow them.
+ */
+data class TableAnchor(
+    val kind: TableAnchorKind = TableAnchorKind.INLINE,
+    val position: TablePosition = TablePosition()
+) {
+    val isFloating: Boolean get() = kind != TableAnchorKind.INLINE
+    val isInline: Boolean get() = kind == TableAnchorKind.INLINE
+}
+
+/**
+ * Controls which conditional formatting regions from a table style are active
+ * for a specific table instance (OOXML `w:tblLook`).
+ */
+data class TableLookFlags(
+    val firstRow: Boolean = true,
+    val lastRow: Boolean = false,
+    val firstColumn: Boolean = true,
+    val lastColumn: Boolean = false,
+    val noHorizontalBanding: Boolean = false,
+    val noVerticalBanding: Boolean = true
+) {
+    companion object {
+        val Default = TableLookFlags()
+    }
+}
+
 /** Conditional-formatting banding flags resolved from a DOCX table style. */
 data class TableBandFlags(
     val firstRow: Boolean = false,
@@ -82,6 +132,7 @@ data class TableRegionStyle(
         val mergedParagraph = when {
             paragraphStyle != null && other.paragraphStyle != null ->
                 paragraphStyle!!.mergedWith(other.paragraphStyle!!)
+
             else -> other.paragraphStyle ?: paragraphStyle
         }
         return TableRegionStyle(
@@ -145,7 +196,13 @@ internal fun mergeCellBorders(base: CellBorders?, over: CellBorders?): CellBorde
 data class TableStyle(
     val styleId: String? = null,
     val styleName: String? = null,
+    val basedOn: String? = null,
+    val uiPriority: Int? = null,
     val widthPoints: Double? = null,
+    /** `w:tblW@w:type`: `dxa` / `pct` / `auto` / `nil`; null = unspecified (auto). */
+    val widthType: String? = null,
+    /** Percentage width for `widthType == "pct"` (`w:tblW@w:w` / 50). */
+    val widthPercent: Double? = null,
     val alignment: TextAlignment? = null,
     val borders: CellBorders = CellBorders(),
     /** Interior (insideH/insideV) borders; null sides fall back to [borders]. */
@@ -156,8 +213,16 @@ data class TableStyle(
     val caption: String? = null,
     val description: String? = null,
     val banding: TableBandFlags = TableBandFlags(),
+    /** Active conditional-formatting regions for this table instance (`w:tblLook`). */
+    val look: TableLookFlags = TableLookFlags.Default,
     /** Resolved `w:tblStylePr` conditional regions keyed by region kind. */
-    val regions: Map<TableRegion, TableRegionStyle> = emptyMap()
+    val regions: Map<TableRegion, TableRegionStyle> = emptyMap(),
+    /** Anchor/position model (WF-H17); defaults to inline flow layout. */
+    val anchor: TableAnchor? = null,
+    /** Built-in gallery style identifier (WF-H20). */
+    val galleryStyleId: String? = null,
+    /** True when this table is nested inside a cell (WF-H22). */
+    val nested: Boolean = false
 ) {
     /**
      * Style-inheritance merge: [other] (the more specific style) wins per
@@ -179,7 +244,11 @@ data class TableStyle(
         return TableStyle(
             styleId = other.styleId ?: styleId,
             styleName = other.styleName ?: styleName,
+            basedOn = other.basedOn ?: basedOn,
+            uiPriority = other.uiPriority ?: uiPriority,
             widthPoints = other.widthPoints ?: widthPoints,
+            widthType = other.widthType ?: widthType,
+            widthPercent = other.widthPercent ?: widthPercent,
             alignment = other.alignment ?: alignment,
             borders = borders.overlay(other.borders),
             insideBorders = mergeCellBorders(insideBorders, other.insideBorders),
@@ -189,20 +258,31 @@ data class TableStyle(
             caption = other.caption ?: caption,
             description = other.description ?: description,
             banding = banding.mergedWith(other.banding),
-            regions = mergedRegions
+            regions = mergedRegions,
+            anchor = other.anchor ?: anchor,
+            galleryStyleId = other.galleryStyleId ?: galleryStyleId,
+            nested = other.nested || nested
         )
     }
 }
 
 data class CellStyle(
     val widthPoints: Double? = null,
+    /** `w:tcW@w:type`: `dxa` / `pct` / `auto` / `nil`; null = unspecified. */
+    val widthType: String? = null,
+    /** Percentage width for `widthType == "pct"` (`w:tcW@w:w` / 50). */
+    val widthPercent: Double? = null,
     val gridSpan: Int = 1,
     val verticalMerge: VerticalMerge = VerticalMerge.NONE,
     val borders: CellBorders = CellBorders(),
     val shading: Shading? = null,
     val verticalAlign: VerticalCellAlign? = null,
     val textDirection: String? = null,
-    val margins: CellBorders? = null
+    val margins: CellBorders? = null,
+    /** Cell-level horizontal text alignment (WF-H16); null defers to table style. */
+    val horizontalAlign: TextAlignment? = null,
+    /** Cell text wrapping mode (WF-H16); null defers to table style. */
+    val textWrap: TextWrap? = null
 ) {
     /**
      * Style-inheritance merge (`style:parent-style-name` chains): [other] wins
@@ -211,13 +291,17 @@ data class CellStyle(
      */
     fun mergedWith(other: CellStyle): CellStyle = CellStyle(
         widthPoints = other.widthPoints ?: widthPoints,
+        widthType = other.widthType ?: widthType,
+        widthPercent = other.widthPercent ?: widthPercent,
         gridSpan = if (other.gridSpan != 1) other.gridSpan else gridSpan,
         verticalMerge = if (other.verticalMerge != VerticalMerge.NONE) other.verticalMerge else verticalMerge,
         borders = borders.overlay(other.borders),
         shading = other.shading ?: shading,
         verticalAlign = other.verticalAlign ?: verticalAlign,
         textDirection = other.textDirection ?: textDirection,
-        margins = mergeCellBorders(margins, other.margins)
+        margins = mergeCellBorders(margins, other.margins),
+        horizontalAlign = other.horizontalAlign ?: horizontalAlign,
+        textWrap = other.textWrap ?: textWrap
     )
 }
 

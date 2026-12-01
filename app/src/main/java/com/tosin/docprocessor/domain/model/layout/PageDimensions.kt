@@ -20,7 +20,31 @@ data class PageDimensions(
     /** Document-authored page background colour (hex/`rgb()`/named); null = theme page colour. */
     val pageBackground: String? = null,
     /** Document-authored page border colour (hex/named); null = theme edge only. */
-    val pageBorderColor: String? = null
+    val pageBorderColor: String? = null,
+    /** Vertical alignment of body content: `top` / `center` / `both` (WF-J11). */
+    val verticalAlign: String? = null,
+    /** Number of text columns; <= 1 means single-column flow (WF-J8). */
+    val columnCount: Int = 1,
+    /** Gap between columns in points (WF-J8). */
+    val columnSpacingPt: Float = 0f,
+    /** Explicit column widths in points; empty = equal widths (WF-J8). */
+    val columnWidthsPt: List<Float> = emptyList(),
+    /** Document-authored page borders (WF-J12); null = none. */
+    val pageBorders: com.tosin.docprocessor.domain.document.model.style.CellBorders? = null,
+    /** `w:pgBorders@w:offsetFrom`: `page` or `text` (default `text`). */
+    val pageBorderOffset: String? = null,
+    /** Line numbering spec resolved to points (WF-J13); null = disabled. */
+    val lineNumbering: com.tosin.docprocessor.domain.document.model.style.LineNumbering? = null,
+    /** Line-number distance from the left margin edge, in points (WF-J13). */
+    val lineNumberingDistancePt: Float = 0f,
+    /** Document grid line pitch in points; 0 = off (WF-J14). */
+    val docGridLinePitchPt: Float = 0f,
+    /** Document grid character spacing in points; 0 = off (WF-J14). */
+    val docGridCharSpacePt: Float = 0f,
+    /** First-page header/footer variant enabled for this section (WF-J10). */
+    val hasDifferentFirstPage: Boolean = false,
+    /** Odd/even header/footer variants enabled (WF-J10). */
+    val hasDifferentEvenOdd: Boolean = false
 ) {
     val printableWidth: Float get() = width - marginLeft - marginRight
     val printableHeight: Float get() = height - marginTop - marginBottom

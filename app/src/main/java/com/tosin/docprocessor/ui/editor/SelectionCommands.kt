@@ -117,6 +117,7 @@ class SelectionCommands(
 
     fun setActiveEditingElement(elementId: String?) {
         if (session.uiState.value.activeEditingElementId != elementId) {
+            session.clearPendingCharacterFormat()
             session._uiState.value = session._uiState.value.copy(
                 activeEditingElementId = elementId,
                 activeSelection = null
@@ -129,7 +130,15 @@ class SelectionCommands(
 
     fun setActiveSelection(selection: DocumentSelection?) {
         if (session.uiState.value.activeSelection != selection) {
-            session._uiState.value = session._uiState.value.copy(activeSelection = selection)
+            // Caret/selection movement disarms pending collapsed-caret format (TODO6).
+            session.clearPendingCharacterFormat()
+            session._uiState.value = session._uiState.value.copy(
+                activeSelection = selection,
+                // Format commands follow the first covered block without
+                // clearing the selection the way setActiveEditingElement does.
+                activeEditingElementId = selection?.elementId
+                    ?: session.uiState.value.activeEditingElementId
+            )
             session.refreshCharacterFormatState()
             session.refreshListFormatState()
             session.refreshParagraphFormatState()
@@ -137,6 +146,7 @@ class SelectionCommands(
     }
 
     fun collapseSelection(elementId: String, offset: Int, kind: DocumentSelection.Kind) {
+        session.clearPendingCharacterFormat()
         session._uiState.value = session._uiState.value.copy(
             activeSelection = DocumentSelection(elementId, offset, offset, kind)
         )
@@ -144,6 +154,7 @@ class SelectionCommands(
 
     /** Places the caret at [contentOffset] inside [elementId] and focuses it. */
     fun focusCaretAt(elementId: String, contentOffset: Int, kind: DocumentSelection.Kind) {
+        session.clearPendingCharacterFormat()
         session._uiState.value = session._uiState.value.copy(
             activeEditingElementId = elementId,
             activeSelection = DocumentSelection(elementId, contentOffset, contentOffset, kind),

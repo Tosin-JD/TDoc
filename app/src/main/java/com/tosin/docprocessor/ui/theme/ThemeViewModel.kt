@@ -31,13 +31,4 @@ class ThemeViewModel @Inject constructor(
     fun setMode(mode: ThemeMode) {
         viewModelScope.launch { repository.setThemeMode(mode) }
     }
-
-    /** Menu switch: an explicit light/dark choice overrides the system. */
-    fun setDarkMode(enabled: Boolean) {
-        setMode(if (enabled) ThemeMode.DARK else ThemeMode.LIGHT)
-    }
-
-    fun useSystemTheme() {
-        setMode(ThemeMode.SYSTEM)
-    }
 }

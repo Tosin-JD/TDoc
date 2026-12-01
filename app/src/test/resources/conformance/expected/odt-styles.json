@@ -1,0 +1,32 @@
+{
+  "blockCount": 2,
+  "noteCount": 0,
+  "format": "ODT",
+  "parseError": "",
+  "textLength": 24,
+  "packagePartCount": 5,
+  "opaqueNodeCount": 0,
+  "mediaPartCount": 0,
+  "commentCount": 0,
+  "styleIds": [
+    "OdtBody",
+    "OdtEmphasis",
+    "OdtTitle",
+    "TDocPageBreak",
+    "TDocParagraph1",
+    "TDocParagraph2",
+    "TDocText1"
+  ],
+  "diagnostics": [],
+  "textHash": "7834e57121225018bb6c4b303540471c876e01b2aa91e85b3ce6eec53c240bea",
+  "sectionCount": 0,
+  "resourceCount": 0,
+  "compatibility": "RENDERED_SUPPORTED",
+  "elementTypeCounts": {
+    "Heading": 1,
+    "Text": 2,
+    "Span": 2,
+    "Paragraph": 1
+  },
+  "headerFooterCount": 0
+}

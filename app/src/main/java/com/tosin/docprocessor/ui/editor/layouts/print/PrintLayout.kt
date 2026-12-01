@@ -10,7 +10,10 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,49 +35,38 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.tosin.docprocessor.core.color.DocumentColorTokens
-import com.tosin.docprocessor.core.rendering.BitmapImageDimensionsProvider
-import com.tosin.docprocessor.core.rendering.PrintElementRenderer
-import com.tosin.docprocessor.domain.model.DocumentData
-import com.tosin.docprocessor.domain.model.DocumentElement
+import com.tosin.docprocessor.core.rendering.CanvasBlockPainter
+import com.tosin.docprocessor.core.rendering.DocumentImageLoaders
 import com.tosin.docprocessor.domain.model.layout.PageDimensions
-import com.tosin.docprocessor.domain.model.layout.PageModel
-import com.tosin.docprocessor.domain.pagination.FlowController
-import com.tosin.docprocessor.domain.pagination.LayoutRegistry
-import com.tosin.docprocessor.domain.pagination.PrintPaginator
-import com.tosin.docprocessor.domain.pagination.SectionResolver
-import com.tosin.docprocessor.domain.pagination.TextMeasurer
 import com.tosin.docprocessor.domain.pagination.UnitConverter
 import com.tosin.docprocessor.ui.editor.EditorViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun PrintLayout(
     viewModel: EditorViewModel,
     focusRequester: FocusRequester,
     isEditable: Boolean,
-    isDarkMode: Boolean = false
+    isDarkMode: Boolean = false,
+    showObjectHandles: Boolean = false,
+    showRuler: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val unitConverter = remember(context) { UnitConverter(context) }
-    val textMeasurer = remember(context, unitConverter) { TextMeasurer(context, unitConverter) }
-    val layoutRegistry = remember { LayoutRegistry() }
-    val flowController = remember(textMeasurer, unitConverter) { FlowController(textMeasurer, unitConverter) }
-    val imageDimensionsProvider = remember { BitmapImageDimensionsProvider() }
-    val paginator = remember(
-        textMeasurer, unitConverter, layoutRegistry, flowController, imageDimensionsProvider
-    ) {
-        PrintPaginator(
-            textMeasurer, unitConverter, layoutRegistry, flowController, imageDimensionsProvider
+    val imageLoader = remember(context) { DocumentImageLoaders.forContext(context) }
+    val painter = remember(viewModel, unitConverter, imageLoader) {
+        CanvasBlockPainter.create(
+            context = context,
+            unitConverter = unitConverter,
+            imageLoader = imageLoader,
+            onDiagnostic = viewModel::recordRendererDiagnostic
         )
     }
-    val renderer = remember(unitConverter) { PrintElementRenderer(unitConverter) }
-    val sectionResolver = remember { SectionResolver() }
     val listState = rememberLazyListState()
     val tokens = if (isDarkMode) DocumentColorTokens.Dark else DocumentColorTokens.Light
     val canvasColor by animateColorAsState(
@@ -82,15 +74,9 @@ fun PrintLayout(
         label = "print-canvas"
     )
 
-    val currentDocument by viewModel.currentDocument.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
-    val documentData = remember(currentDocument, viewModel.documentElements) {
-        currentDocument?.copy(content = viewModel.documentElements)
-            ?: DocumentData(content = viewModel.documentElements)
-    }
-
-    val pagesState = remember { mutableStateOf<List<PageModel>>(emptyList()) }
-    val pages = pagesState.value
+    val pages by viewModel.layoutPages.collectAsState()
+    val selectionState by viewModel.selectionState.collectAsState()
 
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
@@ -102,54 +88,46 @@ fun PrintLayout(
         if (uiState.activeEditingElementId != null && zoomScale < 1.25f) {
             coroutineScope.launch {
                 zoomAnimatable.snapTo(zoomScale)
-                zoomAnimatable.animateTo(1.25f, animationSpec = tween(300))
-                zoomScale = zoomAnimatable.value
+                zoomAnimatable.animateTo(1.25f, animationSpec = tween(300)) {
+                    zoomScale = value
+                }
                 viewModel.setZoomScale(zoomScale)
             }
         }
     }
 
-    // Debounced pagination (300 ms) to avoid thrashing on keystrokes.
-    // isDarkMode is a key: baked text colours must be rebuilt when the theme
-    // flips or dark-mode pages would keep light-mode (invisible) text.
-    LaunchedEffect(documentData, isDarkMode) {
-        delay(300)
-        val result = withContext(Dispatchers.Default) {
-            val sections = documentData.content.filterIsInstance<DocumentElement.Section>()
-            val defaultDimensions = if (sections.isNotEmpty()) {
-                sectionResolver.resolve(sections.first().properties)
-            } else {
-                PageDimensions.Default
-            }
-
-            paginator.paginate(documentData, defaultDimensions, isDarkMode = isDarkMode)
-        }
-        // Generate stable keys for pages
-        val pagesWithKeys = result.mapIndexed { idx, page ->
-            val firstElementId = page.elements.firstOrNull()?.elementId ?: ""
-            val contentHash = page.elements.fold(0) { acc, elem -> acc + elem.elementId.hashCode() }
-            page.copy(
-                stableKey = "${firstElementId}_${idx}",
-                documentFingerprint = documentData.hashCode().toLong()
-            )
-        }
-        pagesState.value = pagesWithKeys
+    // Pagination is owned by EditorViewModel + LayoutEngine (WF-U4/U5).
+    // The composable only reports theme changes and visible ranges.
+    LaunchedEffect(isDarkMode) {
+        viewModel.onLayoutThemeChanged(isDarkMode)
+        viewModel.requestLayout(force = true)
     }
 
-    LaunchedEffect(pages, listState) {
+    val totalPages = maxOf(
+        uiState.pageLayout.pageCount,
+        pages.maxOfOrNull { it.index + 1 } ?: 0
+    ).coerceAtLeast(1)
+    val pageDimensions = pages.firstOrNull()?.dimensions ?: PageDimensions.Default
+
+    LaunchedEffect(listState, totalPages) {
         snapshotFlow {
             val layoutInfo = listState.layoutInfo
-            val mostVisibleItem = layoutInfo.visibleItemsInfo.maxByOrNull { item ->
+            val visible = layoutInfo.visibleItemsInfo
+            val mostVisibleItem = visible.maxByOrNull { item ->
                 (minOf(item.offset + item.size, layoutInfo.viewportEndOffset) -
-                    maxOf(item.offset, layoutInfo.viewportStartOffset)).coerceAtLeast(0)
+                        maxOf(item.offset, layoutInfo.viewportStartOffset)).coerceAtLeast(0)
             }
-            mostVisibleItem?.index?.plus(1) to pages.size
+            val range = if (visible.isEmpty()) {
+                0..-1
+            } else {
+                visible.minOf { it.index }..visible.maxOf { it.index }
+            }
+            Triple(mostVisibleItem?.index?.plus(1), visible.size, range)
         }
             .distinctUntilChanged()
-            .collect { (currentPage, pageCount) ->
-                if (pageCount > 0) {
-                    viewModel.onPrintPageChanged(currentPage ?: 1, pageCount)
-                }
+            .collect { (currentPage, _, visibleRange) ->
+                viewModel.onVisiblePagesChanged(visibleRange.first, visibleRange.last)
+                viewModel.onPrintPageChanged(currentPage ?: 1, totalPages)
             }
     }
 
@@ -169,7 +147,7 @@ fun PrintLayout(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(canvasColor)
             .pointerInput(isEditable) {
@@ -182,8 +160,9 @@ fun PrintLayout(
                         val target = if (zoomScale > 1.2f) 1f else 1.25f
                         coroutineScope.launch {
                             zoomAnimatable.snapTo(zoomScale)
-                            zoomAnimatable.animateTo(target, animationSpec = tween(250))
-                            zoomScale = zoomAnimatable.value
+                            zoomAnimatable.animateTo(target, animationSpec = tween(250)) {
+                                zoomScale = value
+                            }
                             panOffset = Offset.Zero
                             viewModel.setZoomScale(target)
                         }
@@ -193,6 +172,18 @@ fun PrintLayout(
             .transformable(state = transformState),
         contentAlignment = Alignment.TopCenter
     ) {
+        // WF-B26: ruler strip above the pages, sized to the first page's width.
+        pages.firstOrNull()?.let { first ->
+            if (showRuler) {
+                PrintRuler(
+                    pageWidthPt = first.dimensions.width,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 4.dp)
+                )
+            }
+        }
+        val pagesByIndex = remember(pages) { pages.associateBy { it.index } }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -207,19 +198,38 @@ fun PrintLayout(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            items(
-                items = pages,
-                key = { page -> page.stableKey.ifEmpty { page.index } }
-            ) { page ->
-                PageView(
-                    pageModel = page,
-                    pageCount = pages.size,
-                    renderer = renderer,
-                    unitConverter = unitConverter,
-                    viewModel = viewModel,
-                    isEditable = isEditable,
-                    isDarkMode = isDarkMode
-                )
+            items(count = totalPages, key = { index -> "page-$index" }) { index ->
+                val page = pagesByIndex[index]
+                if (page != null) {
+                    CanvasPageView(
+                        pageModel = page,
+                        pageCount = totalPages,
+                        painter = painter,
+                        selectionState = selectionState,
+                        unitConverter = unitConverter,
+                        viewModel = viewModel,
+                        isEditable = isEditable,
+                        isDarkMode = isDarkMode,
+                        showObjectHandles = showObjectHandles,
+                        printScalePercent = viewModel.printScalePercent,
+                        activeEditingElementId = uiState.activeEditingElementId,
+                        pendingObjectKind = uiState.pendingObjectKind,
+                        pendingFocusElementId = uiState.pendingFocusElementId,
+                        pendingFocusOffset = uiState.pendingFocusOffset,
+                        pendingSelectAllElementId = uiState.pendingSelectAllElementId,
+                        activeSelection = uiState.activeSelection
+                    )
+                } else {
+                    // Fixed-size placeholder keeps scroll geometry stable while
+                    // the ViewModel generates or evicts this page window.
+                    Box(
+                        modifier = Modifier
+                            .testTag("page-placeholder-$index")
+                            .fillMaxWidth()
+                            .aspectRatio(pageDimensions.width / pageDimensions.height)
+                            .background(Color(tokens.canvasBackground))
+                    )
+                }
             }
         }
     }

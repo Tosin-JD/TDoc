@@ -37,5 +37,6 @@ object AndroidTypefaceMapper {
         FontFamilyKey.CARLITO, FontFamilyKey.LIBERATION_SANS -> "sans-serif"
         FontFamilyKey.LIBERATION_SERIF -> "serif"
         FontFamilyKey.DEJAVU_MONO -> "monospace"
+        FontFamilyKey.SYMBOL_FALLBACK -> "sans-serif"
     }
 }

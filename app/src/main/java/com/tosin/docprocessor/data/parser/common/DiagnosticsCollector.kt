@@ -1,6 +1,9 @@
 package com.tosin.docprocessor.data.parser.common
 
+import com.tosin.docprocessor.data.diagnostics.ParseDiagnosticsReporter
 import com.tosin.docprocessor.domain.document.CompatibilityLevel
+import com.tosin.docprocessor.domain.document.DiagnosticCode
+import com.tosin.docprocessor.domain.document.DiagnosticsPolicy
 import com.tosin.docprocessor.domain.document.ParseDiagnostic
 
 /**
@@ -14,40 +17,66 @@ class DiagnosticsCollector(private val part: String? = null) {
 
     val diagnostics: List<ParseDiagnostic> get() = items.toList()
 
-    fun info(construct: String, message: String, elementPath: String? = null) {
+    fun info(
+        construct: String,
+        message: String,
+        elementPath: String? = null,
+        code: DiagnosticCode? = null
+    ) {
         items += ParseDiagnostic(
-            severity = ParseDiagnostic.Severity.INFO,
-            message = message,
-            packagePart = part,
-            construct = construct,
-            elementPath = elementPath
-        )
-    }
-
-    fun warning(construct: String, message: String, elementPath: String? = null) {
-        items += ParseDiagnostic(
-            severity = ParseDiagnostic.Severity.WARNING,
+            severity = code?.let(DiagnosticsPolicy::severityFor)
+                ?: ParseDiagnostic.Severity.INFO,
             message = message,
             packagePart = part,
             construct = construct,
             elementPath = elementPath,
-            recoverable = true
+            code = code
         )
     }
 
-    fun error(construct: String, message: String, elementPath: String? = null) {
+    fun warning(
+        construct: String,
+        message: String,
+        elementPath: String? = null,
+        code: DiagnosticCode? = null
+    ) {
         items += ParseDiagnostic(
-            severity = ParseDiagnostic.Severity.ERROR,
+            severity = code?.let(DiagnosticsPolicy::severityFor)
+                ?: ParseDiagnostic.Severity.WARNING,
             message = message,
             packagePart = part,
             construct = construct,
             elementPath = elementPath,
-            recoverable = true
+            recoverable = true,
+            code = code
+        )
+    }
+
+    fun error(
+        construct: String,
+        message: String,
+        elementPath: String? = null,
+        code: DiagnosticCode? = null
+    ) {
+        items += ParseDiagnostic(
+            severity = code?.let(DiagnosticsPolicy::severityFor)
+                ?: ParseDiagnostic.Severity.ERROR,
+            message = message,
+            packagePart = part,
+            construct = construct,
+            elementPath = elementPath,
+            recoverable = true,
+            code = code
         )
     }
 
     fun preserve(construct: String, elementPath: String? = null) {
-        warning(construct, "Preserved as opaque content; not rendered.", elementPath)
+        warning(
+            construct,
+            "Preserved as opaque content; not rendered.",
+            elementPath,
+            code = DiagnosticCode.PART_PRESERVED
+        )
     }
 
     fun merge(other: DiagnosticsCollector) {
@@ -56,6 +85,12 @@ class DiagnosticsCollector(private val part: String? = null) {
 
     fun merge(otherDiagnostics: List<ParseDiagnostic>) {
         items += otherDiagnostics
+    }
+
+    /** Forwards non-info diagnostics to the WF-U2 reporter seam. */
+    fun reportTo(reporter: ParseDiagnosticsReporter) {
+        val reportable = diagnostics.filter { it.severity != ParseDiagnostic.Severity.INFO }
+        if (reportable.isNotEmpty()) reporter.report(part, reportable)
     }
 
     /** Aggregate compatibility level implied by the collected diagnostics. */

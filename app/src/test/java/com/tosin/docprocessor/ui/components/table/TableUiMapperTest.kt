@@ -177,7 +177,20 @@ class TableUiMapperTest {
         assertEquals("B", bodyRight.text)
         assertEquals(CellTextAlignment.END, bodyRight.alignment)
         assertFalse(bodyRight.isCovered)
-        assertNull(bodyRight.backgroundColor)
+        assertEquals(Color.Transparent, bodyRight.backgroundColor)
+    }
+
+    @Test
+    fun `missing cell shading maps to transparent color`() {
+        val model = mapper.map(
+            DocumentElement.Table(
+                rows = listOf(listOf("plain")),
+                richRows = listOf(listOf(richCell("plain")))
+            )
+        )
+
+        assertEquals(Color.Transparent, model.rows.single().cells.single().backgroundColor)
+        assertNull(model.rows.single().cells.single().backgroundColorSource)
     }
 
     @Test

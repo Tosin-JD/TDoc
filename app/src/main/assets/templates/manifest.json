@@ -1,0 +1,64 @@
+{
+  "templates": [
+    {
+      "id": "letter-docx",
+      "name": "Business letter",
+      "description": "Formal letter with sender and recipient placeholders",
+      "category": "Documents",
+      "file": "templates/letter.docx",
+      "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "suggestedFileName": "Business letter.docx",
+      "thumbnail": "templates/previews/letter.png"
+    },
+    {
+      "id": "letter-odt",
+      "name": "Business letter",
+      "description": "Formal letter with sender and recipient placeholders",
+      "category": "Documents",
+      "file": "templates/letter.odt",
+      "mimeType": "application/vnd.oasis.opendocument.text",
+      "suggestedFileName": "Business letter.odt",
+      "thumbnail": "templates/previews/letter.png"
+    },
+    {
+      "id": "resume-docx",
+      "name": "Resume",
+      "description": "One-page resume with summary, experience, and education sections",
+      "category": "Resumes",
+      "file": "templates/resume.docx",
+      "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "suggestedFileName": "Resume.docx",
+      "thumbnail": "templates/previews/resume.png"
+    },
+    {
+      "id": "resume-odt",
+      "name": "Resume",
+      "description": "One-page resume with summary, experience, and education sections",
+      "category": "Resumes",
+      "file": "templates/resume.odt",
+      "mimeType": "application/vnd.oasis.opendocument.text",
+      "suggestedFileName": "Resume.odt",
+      "thumbnail": "templates/previews/resume.png"
+    },
+    {
+      "id": "meeting-notes-docx",
+      "name": "Meeting notes",
+      "description": "Agenda, discussion notes, and action items for team meetings",
+      "category": "Documents",
+      "file": "templates/meeting-notes.docx",
+      "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "suggestedFileName": "Meeting notes.docx",
+      "thumbnail": "templates/previews/meeting-notes.png"
+    },
+    {
+      "id": "meeting-notes-odt",
+      "name": "Meeting notes",
+      "description": "Agenda, discussion notes, and action items for team meetings",
+      "category": "Documents",
+      "file": "templates/meeting-notes.odt",
+      "mimeType": "application/vnd.oasis.opendocument.text",
+      "suggestedFileName": "Meeting notes.odt",
+      "thumbnail": "templates/previews/meeting-notes.png"
+    }
+  ]
+}

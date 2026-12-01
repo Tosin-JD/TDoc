@@ -48,12 +48,33 @@ object DocxSectionProperties {
                 verticalAlign = sectPr.wFirst("vAlign")?.wAttr("val"),
                 pageBorders = DocxBorderProperties.parseCellBorders(sectPr.wFirst("pgBorders"))
                     .takeIf { it.top != null || it.right != null || it.bottom != null || it.left != null },
+                pageBorderOffset = sectPr.wFirst("pgBorders")?.wAttr("offsetFrom"),
+                lineNumbering = sectPr.wFirst("lnNumType")?.let { ln ->
+                    com.tosin.docprocessor.domain.document.model.style.LineNumbering(
+                        countBy = ln.wAttr("countBy")?.toIntOrNull()?.takeIf { it > 0 } ?: 1,
+                        start = ln.wAttr("start")?.toIntOrNull() ?: 1,
+                        distancePoints = Units.twipsToPoints(ln.wAttr("distance")?.toIntOrNull()),
+                        restart = com.tosin.docprocessor.domain.document.model.style.LineNumberRestart
+                            .fromString(ln.wAttr("restart"))
+                    )
+                }.takeIf { sectPr.wFirst("lnNumType") != null },
                 lineNumberingStep = sectPr.wFirst("lnNumType")?.wAttr("countBy")?.toIntOrNull()
                     ?.takeIf { it > 0 },
+                docGrid = sectPr.wFirst("docGrid")?.let { grid ->
+                    com.tosin.docprocessor.domain.document.model.style.DocumentGrid(
+                        type = com.tosin.docprocessor.domain.document.model.style.DocumentGridType
+                            .fromString(grid.wAttr("type") ?: grid.wAttr("val")),
+                        linePitchPoints = Units.twipsToPoints(grid.wAttr("linePitch")?.toIntOrNull()),
+                        charSpacePoints = Units.twipsToPoints(grid.wAttr("charSpace")?.toIntOrNull())
+                    )
+                },
                 notePlacement = sectPr.wFirst("footnotePr")?.wAttr("pos")
                     ?: sectPr.wFirst("endnotePr")?.wAttr("pos")
             ),
             pageNumberStart = sectPr.wFirst("pgNumType")?.wAttr("start")?.toIntOrNull(),
+            // WF-H7: `w:pgNumType@w:fmt` drives Roman/letter page numbers.
+            pageNumberFormat = com.tosin.docprocessor.domain.document.model.style.PageNumberFormat
+                .fromDocxValue(sectPr.wFirst("pgNumType")?.wAttr("fmt")),
             hasDifferentFirstPage = sectPr.wFirst("titlePg") != null,
             hasDifferentEvenOdd = evenAndOddHeaders
         )

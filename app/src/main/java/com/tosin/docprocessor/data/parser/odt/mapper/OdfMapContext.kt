@@ -12,5 +12,6 @@ class OdfMapContext(
     val resources: ResourceCollector,
     val diagnostics: DiagnosticsCollector,
     val entries: Map<String, ByteArray>,
-    val listNumbering: ListNumberingState = ListNumberingState()
+    val listNumbering: ListNumberingState = ListNumberingState(),
+    val changes: OdfChangeRegistry = OdfChangeRegistry.empty()
 )

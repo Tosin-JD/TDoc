@@ -1,0 +1,12 @@
+flowchart TD
+    P[Parser / DocumentElement] --> M[DocumentBlockMapper<br/>DocumentData.content: List&lt;DocumentBlock&gt;]
+    M --> S[EditorSession.applyMutation<br/>immutable copy + editIndex]
+    S --> C[LayoutCoordinator<br/>Dispatchers.Default + generation guard]
+    C --> E[DefaultLayoutEngine<br/>IncrementalPaginator]
+    E --> R[PageModel<br/>List&lt;RenderableElement&gt;]
+    R --> V[CanvasPageView<br/>one Compose Canvas]
+    V --> BP[CanvasBlockPainter]
+    BP --> T[StaticLayout.draw<br/>text blocks]
+    BP --> X[Typed print painters<br/>table / image / equation / media]
+    V --> SEL[SelectionState<br/>highlights + caret]
+    V --> HOST[PageActiveEditorHost<br/>ThumbTextField for active block]

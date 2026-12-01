@@ -25,9 +25,23 @@ import com.tosin.docprocessor.ui.editor.renderer.AnnotatedStringMappers
 class TextEdits(
     private val session: EditorSession
 ) {
-    var pendingFormatConsumer: ((originalSpans: List<TextSpan>, nextSpans: List<TextSpan>) -> List<TextSpan>)? = null
-
-    fun updateParagraph(index: Int, newContent: AnnotatedString) {
+    /**
+     * Commits a paragraph's edited field content (TODO6).
+     *
+     * [caretOffset] is the field-coordinate caret/selection end used only to
+     * disambiguate repeated characters; [isComposing] marks IME composition
+     * updates, which never consume the pending collapsed-caret format — the
+     * patch is applied to inserted text but only cleared on commit.
+     * [showHiddenText] overrides the session preference for surfaces (Print
+     * Layout) whose field never renders hidden runs.
+     */
+    fun updateParagraph(
+        index: Int,
+        newContent: AnnotatedString,
+        caretOffset: Int? = null,
+        isComposing: Boolean = false,
+        showHiddenText: Boolean? = null
+    ) {
         if (session.uiState.value.editorMode != EditorMode.EDIT || session.uiState.value.isReadOnly) return
         val currentList = session.documentElements.toMutableList()
         if (index !in currentList.indices) return
@@ -35,27 +49,74 @@ class TextEdits(
         val spans = AnnotatedStringMappers.toTextSpans(
             annotatedString = newContent,
             originalSpans = element.spans,
-            listLabel = element.listLabel
+            listLabel = element.listLabel,
+            caretOffset = caretOffset,
+            pendingPatch = session.pendingCharacterFormat,
+            pendingClearFormatting = session.pendingClearFormatting,
+            showHiddenText = showHiddenText ?: session.uiState.value.showHiddenText
         )
-        if (spans == element.spans) return
-        val nextSpans = pendingFormatConsumer?.invoke(element.spans, spans) ?: spans
-        currentList[index] = element.copy(spans = nextSpans)
-        session.applyMutation(currentList, "edit text", coalesceKey = "text:${element.id}")
+        if (spans != element.spans) {
+            currentList[index] = element.copy(spans = spans)
+            session.applyMutation(currentList, "edit text", coalesceKey = "text:${element.id}")
+        }
+        if (!isComposing) clearPendingFormat()
     }
 
-    fun updateSectionHeader(index: Int, newText: String) {
+    fun updateSectionHeader(index: Int, newText: String) =
+        updateSectionHeader(index, AnnotatedString(newText))
+
+    /**
+     * Commits a heading's edited field content. Mirrors [updateParagraph]: the
+     * [AnnotatedString] is an input event, not a style source — untouched runs
+     * keep their document styles and inserted text inherits the caret run.
+     */
+    fun updateSectionHeader(
+        index: Int,
+        newContent: AnnotatedString,
+        caretOffset: Int? = null,
+        isComposing: Boolean = false,
+        showHiddenText: Boolean? = null
+    ) {
         if (session.uiState.value.editorMode != EditorMode.EDIT || session.uiState.value.isReadOnly) return
         val currentList = session.documentElements.toMutableList()
         if (index !in currentList.indices) return
         val element = currentList[index] as? DocumentElement.SectionHeader ?: return
-        if (element.text == newText) return
-        currentList[index] = element.copy(text = newText)
-        session.applyMutation(currentList, "edit heading", coalesceKey = "text:${element.id}", refreshOutline = true)
+        val originalSpans = element.contentSpans()
+        val spans = AnnotatedStringMappers.toTextSpans(
+            annotatedString = newContent,
+            originalSpans = originalSpans,
+            caretOffset = caretOffset,
+            pendingPatch = session.pendingCharacterFormat,
+            pendingClearFormatting = session.pendingClearFormatting,
+            showHiddenText = showHiddenText ?: session.uiState.value.showHiddenText
+        )
+        if (spans != originalSpans || TextSpanPolicy.text(spans) != element.text) {
+            currentList[index] = element.copy(
+                text = TextSpanPolicy.text(spans),
+                spans = spans
+            )
+            session.applyMutation(
+                currentList,
+                "edit heading",
+                coalesceKey = "text:${element.id}",
+                refreshOutline = true
+            )
+        }
+        if (!isComposing) clearPendingFormat()
     }
 
+    /**
+     * Commits one print-layout fragment's edited field content.
+     *
+     * [charStart]/[charEnd] arrive in the fragment's rendered coordinates,
+     * which include the materialized list label for split list paragraphs;
+     * [labelOffset] converts them back to master-span coordinates.
+     */
     fun updateParagraphFragment(
         logicalId: String, fragmentIndex: Int, isFragment: Boolean,
-        charStart: Int, charEnd: Int, updatedFragmentContent: AnnotatedString
+        charStart: Int, charEnd: Int, updatedFragmentContent: AnnotatedString,
+        caretOffset: Int? = null, isComposing: Boolean = false,
+        labelOffset: Int = 0
     ) {
         if (session.uiState.value.editorMode != EditorMode.EDIT || session.uiState.value.isReadOnly) return
         val currentList = session.documentElements.toMutableList()
@@ -64,39 +125,65 @@ class TextEdits(
         val element = currentList[index] as? DocumentElement.Paragraph ?: return
 
         if (!isFragment || (charStart == 0 && charEnd == 0)) {
-            updateParagraph(index, updatedFragmentContent)
+            // Print Layout never renders hidden runs in the fragment field.
+            updateParagraph(index, updatedFragmentContent, caretOffset, isComposing, showHiddenText = false)
             return
         }
 
         val masterSpans = element.spans
-        val (_, fromStart) = AnnotatedStringMappers.splitSpans(masterSpans, charStart)
-        val fragmentLength = (charEnd - charStart).coerceAtLeast(0)
-        val (targetFragmentSpans, _) = AnnotatedStringMappers.splitSpans(fromStart, fragmentLength)
+        val masterStart = (charStart - labelOffset).coerceAtLeast(0)
+        val masterEnd = (charEnd - labelOffset).coerceAtLeast(masterStart)
+        val (_, fromStart) = TextSpanPolicy.splitSpans(masterSpans, masterStart)
+        val fragmentLength = (masterEnd - masterStart).coerceAtLeast(0)
+        val (targetFragmentSpans, _) = TextSpanPolicy.splitSpans(fromStart, fragmentLength)
 
         val mergedSpans = ParagraphFragmentEdit.mergeFragmentEdit(
             masterSpans = element.spans,
-            charStart = charStart,
-            charEnd = charEnd,
+            charStart = masterStart,
+            charEnd = masterEnd,
             fragmentSpans = AnnotatedStringMappers.toTextSpans(
                 annotatedString = updatedFragmentContent,
                 originalSpans = targetFragmentSpans,
-                listLabel = if (charStart == 0) element.listLabel else null
+                listLabel = if (charStart == 0) element.listLabel else null,
+                caretOffset = caretOffset,
+                pendingPatch = session.pendingCharacterFormat,
+                pendingClearFormatting = session.pendingClearFormatting,
+                showHiddenText = false
             )
         )
-        if (mergedSpans == element.spans) return
-        currentList[index] = element.copy(spans = mergedSpans)
-        session.applyMutation(currentList, "edit text", coalesceKey = "text:$logicalId")
+        if (mergedSpans != element.spans) {
+            currentList[index] = element.copy(spans = mergedSpans)
+            session.applyMutation(currentList, "edit text", coalesceKey = "text:$logicalId")
+        }
+        if (!isComposing) clearPendingFormat()
     }
 
-    fun updateParagraphById(elementId: String, newContent: AnnotatedString) {
+    fun updateParagraphById(
+        elementId: String, newContent: AnnotatedString,
+        caretOffset: Int? = null, isComposing: Boolean = false
+    ) {
         val index = session.documentElements.indexOfFirst { it.id == elementId }
-        if (index >= 0) updateParagraph(index, newContent)
+        if (index >= 0) updateParagraph(index, newContent, caretOffset, isComposing)
     }
 
-    fun updateSectionHeaderById(elementId: String, newText: String) {
+    fun updateSectionHeaderById(
+        elementId: String,
+        newContent: AnnotatedString,
+        caretOffset: Int? = null,
+        isComposing: Boolean = false,
+        showHiddenText: Boolean? = null
+    ) {
         val index = session.documentElements.indexOfFirst { it.id == elementId }
-        if (index >= 0) updateSectionHeader(index, newText)
+        if (index >= 0) {
+            updateSectionHeader(
+                index, newContent, caretOffset, isComposing,
+                showHiddenText = showHiddenText
+            )
+        }
     }
+
+    fun updateSectionHeaderById(elementId: String, newText: String) =
+        updateSectionHeaderById(elementId, AnnotatedString(newText))
 
     fun splitBlockAtCaret(elementId: String, caretOffset: Int) {
         if (!session.canEditBlocks()) return
@@ -136,6 +223,7 @@ class TextEdits(
                 )
                 session.applyMutation(result.elements, "merge blocks", refreshOutline = true)
             }
+
             BlockMergePolicy.MergeResult.Blocked -> session.emit("Cannot merge across this element")
             BlockMergePolicy.MergeResult.NotAtBoundary -> Unit
         }
@@ -161,7 +249,11 @@ class TextEdits(
         val from = session.documentElements.indexOfFirst { it.id == elementId }
         if (from < 0) return
         val to = BlockReorderPolicy.normalizedTarget(from, targetElementIndex, session.documentElements.size) ?: return
-        session.applyMutation(DocumentEditCommands.moveBlock(session.documentElements, from, to), "move block", refreshOutline = true)
+        session.applyMutation(
+            DocumentEditCommands.moveBlock(session.documentElements, from, to),
+            "move block",
+            refreshOutline = true
+        )
     }
 
     fun pastePlainText(text: String) {
@@ -192,8 +284,10 @@ class TextEdits(
                 )
                 focusCaretAt(elementId, caret + normalized.length, DocumentSelection.Kind.PARAGRAPH_TEXT)
             }
+
             is DocumentElement.SectionHeader -> {
-                val contentLength = element.text.length
+                val contentSpans = element.contentSpans()
+                val contentLength = TextSpanPolicy.length(contentSpans)
                 val hasSelection = selection != null && selection.elementId == elementId && !selection.collapsed
                 val caret = if (hasSelection) {
                     selection.min.coerceIn(0, contentLength)
@@ -201,31 +295,36 @@ class TextEdits(
                     selection.min.coerceIn(0, contentLength)
                 } else contentLength
                 val to = if (hasSelection) selection.max.coerceIn(caret, contentLength) else caret
-                val newText = element.text.substring(0, caret) + normalized + element.text.substring(to)
+                var merged = TextSpanPolicy.removeRange(contentSpans, caret, to)
+                merged = TextSpanPolicy.insertText(merged, caret, normalized)
                 session.applyMutation(
-                    session.documentElements.toMutableList().also { it[index] = element.copy(text = newText) },
+                    session.documentElements.toMutableList().also {
+                        it[index] = element.copy(
+                            text = TextSpanPolicy.text(merged),
+                            spans = merged
+                        )
+                    },
                     "paste",
                     refreshOutline = true
                 )
                 focusCaretAt(elementId, caret + normalized.length, DocumentSelection.Kind.HEADING_TEXT)
             }
+
             else -> Unit
         }
     }
 
-    internal fun insertedRange(original: List<TextSpan>, updated: List<TextSpan>): Pair<Int, Int>? {
-        val oldText = original.joinToString("") { it.text }
-        val newText = updated.joinToString("") { it.text }
-        if (newText.length <= oldText.length) return null
-        val prefix = commonPrefix(oldText, newText)
-        val insertedLen = newText.length - oldText.length
-        return prefix to (prefix + insertedLen)
-    }
-
-    private fun commonPrefix(a: String, b: String): Int {
-        var i = 0
-        while (i < minOf(a.length, b.length) && a[i] == b[i]) i++
-        return i
+    /**
+     * Pending collapsed-caret format is one-shot: any committed (non-IME)
+     * field update consumes it — applied to inserted text inside
+     * [AnnotatedStringMappers.toTextSpans] — and a no-change commit means the
+     * caret moved, which also disarms it. Composition updates keep it armed
+     * so the patch lands on the committed text.
+     */
+    private fun clearPendingFormat() {
+        if (session.pendingCharacterFormat != null || session.pendingClearFormatting) {
+            session.clearPendingCharacterFormat()
+        }
     }
 
     private fun resolveNextParagraphStyleForSplit(element: DocumentElement): ParagraphStyle? {
@@ -235,12 +334,14 @@ class TextEdits(
                 if (element.listInfo != null) return null
                 NextParagraphStylePolicy.resolveAfterParagraph(element, catalogue)?.style
             }
+
             is DocumentElement.SectionHeader -> null
             else -> null
         }
     }
 
     private fun focusCaretAt(elementId: String, contentOffset: Int, kind: DocumentSelection.Kind) {
+        session.clearPendingCharacterFormat()
         session._uiState.value = session._uiState.value.copy(
             activeEditingElementId = elementId,
             activeSelection = DocumentSelection(elementId, contentOffset, contentOffset, kind),

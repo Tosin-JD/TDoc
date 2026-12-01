@@ -3,30 +3,20 @@ package com.tosin.docprocessor.data.parser.docx
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
+import com.tosin.docprocessor.data.parser.util.DefaultZipExtractor
 import com.tosin.docprocessor.data.parser.util.SecureXml
 import java.io.ByteArrayInputStream
-import java.util.zip.ZipInputStream
 
 class DocxPackage private constructor(
     private val entries: Map<String, ByteArray>
 ) {
 
     companion object {
-        fun from(entries: Map<String, ByteArray>): DocxPackage = DocxPackage(LinkedHashMap(entries))
+        fun from(entries: Map<String, ByteArray>): DocxPackage = DocxPackage(entries)
 
-        fun from(bytes: ByteArray): DocxPackage {
-            val parts = linkedMapOf<String, ByteArray>()
-            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory) {
-                        parts[entry.name] = zip.readBytes()
-                    }
-                    entry = zip.nextEntry
-                }
-            }
-            return DocxPackage(parts)
-        }
+        /** Reads a DOCX package through the same bounded path as every importer. */
+        fun from(bytes: ByteArray): DocxPackage =
+            DocxPackage(DefaultZipExtractor().extract(ByteArrayInputStream(bytes)))
     }
 
     fun xml(path: String): Document? {

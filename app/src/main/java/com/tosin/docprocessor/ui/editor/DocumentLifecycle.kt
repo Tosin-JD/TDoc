@@ -3,6 +3,7 @@ package com.tosin.docprocessor.ui.editor
 import android.net.Uri
 import com.tosin.docprocessor.data.local.entities.RecentFile
 import com.tosin.docprocessor.domain.document.DocumentOutputTarget
+import com.tosin.docprocessor.domain.document.DiagnosticsSummary
 import com.tosin.docprocessor.domain.document.ParseResult
 import com.tosin.docprocessor.domain.document.SaveAsDocumentPolicy
 import com.tosin.docprocessor.domain.document.SaveAsResult
@@ -106,9 +107,13 @@ class DocumentLifecycle(
                     session.imageLoader?.clearNow()
                     withContext(Dispatchers.Main) {
                         session.editHistory.clear()
-                        session.documentElements = document.content
-                        session.parsedDocument = session.exportAdapter.adapt(document.content)
-                        session._uiState.value = session._uiState.value.copy(isReadOnly = false)
+                        session.documentElements = document.elements
+                        session.parsedDocument = session.exportAdapter.adapt(document.elements)
+                        session._diagnostics.value = document.diagnostics
+                        session._uiState.value = session._uiState.value.copy(
+                            isReadOnly = false,
+                            diagnostics = DiagnosticsSummary.from(document.diagnostics)
+                        )
                         session.refreshHistoryFlags()
                     }
                     session._currentDocument.value = document

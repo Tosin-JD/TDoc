@@ -119,7 +119,7 @@ class PasteCommands(
     private fun destinationStyleAtCaret(): com.tosin.docprocessor.data.parser.internal.models.TextSpan? {
         val state = session.uiState.value
         val elementId = state.activeSelection?.elementId ?: state.activeEditingElementId
-            ?: return null
+        ?: return null
         val element = session.documentElements.firstOrNull { it.id == elementId }
             ?: return null
         return when (element) {
@@ -127,7 +127,8 @@ class PasteCommands(
                 val offset = state.activeSelection
                     ?.takeIf { it.elementId == elementId && it.collapsed }
                     ?.min ?: TextSpanPolicy.length(element.spans)
-                TextSpanPolicy.spanAt(element.spans, offset)
+                com.tosin.docprocessor.domain.editor.CaretStylePolicy
+                    .typingSpan(element.spans, offset)
             }
 
             else -> null
@@ -143,7 +144,7 @@ class PasteCommands(
         if (blocks.isEmpty()) return
         val state = session.uiState.value
         var elementId = state.activeSelection?.elementId ?: state.activeEditingElementId
-            ?: return
+        ?: return
         var caretOffset = state.activeSelection
             ?.takeIf { it.elementId == elementId && it.collapsed }
             ?.min ?: run {

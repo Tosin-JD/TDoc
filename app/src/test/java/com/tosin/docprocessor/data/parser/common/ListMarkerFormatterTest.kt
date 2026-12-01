@@ -18,6 +18,8 @@ class ListMarkerFormatterTest {
         assertEquals(ListMarkerFormatter.NumberFormat.DECIMAL_ZERO, ListMarkerFormatter.parseFormat("decimalZero"))
         assertEquals(ListMarkerFormatter.NumberFormat.BULLET, ListMarkerFormatter.parseFormat("bullet"))
         assertEquals(ListMarkerFormatter.NumberFormat.NONE, ListMarkerFormatter.parseFormat("none"))
+        assertEquals(ListMarkerFormatter.NumberFormat.ORDINAL_TEXT, ListMarkerFormatter.parseFormat("ordinalText"))
+        assertEquals(ListMarkerFormatter.NumberFormat.ORDINAL_TEXT, ListMarkerFormatter.parseFormat("ordinal"))
     }
 
     @Test
@@ -36,6 +38,9 @@ class ListMarkerFormatterTest {
         assertEquals("C", ListMarkerFormatter.formatNumber(3, ListMarkerFormatter.NumberFormat.UPPER_LETTER))
         assertEquals("iii", ListMarkerFormatter.formatNumber(3, ListMarkerFormatter.NumberFormat.LOWER_ROMAN))
         assertEquals("IV", ListMarkerFormatter.formatNumber(4, ListMarkerFormatter.NumberFormat.UPPER_ROMAN))
+        assertEquals("first", ListMarkerFormatter.formatNumber(1, ListMarkerFormatter.NumberFormat.ORDINAL_TEXT))
+        assertEquals("twentieth", ListMarkerFormatter.formatNumber(20, ListMarkerFormatter.NumberFormat.ORDINAL_TEXT))
+        assertEquals("twenty-second", ListMarkerFormatter.formatNumber(22, ListMarkerFormatter.NumberFormat.ORDINAL_TEXT))
         assertEquals("xiv", ListMarkerFormatter.formatNumber(14, ListMarkerFormatter.NumberFormat.LOWER_ROMAN))
         assertEquals("z", ListMarkerFormatter.formatNumber(26, ListMarkerFormatter.NumberFormat.LOWER_LETTER))
         assertEquals("aa", ListMarkerFormatter.formatNumber(27, ListMarkerFormatter.NumberFormat.LOWER_LETTER))

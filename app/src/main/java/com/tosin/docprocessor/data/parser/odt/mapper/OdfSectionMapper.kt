@@ -101,29 +101,72 @@ class OdfSectionMapper(
     fun collectHeaderFooters(stylesRoot: Element?): List<HeaderFooterStory> {
         if (stylesRoot == null) return emptyList()
         val stories = mutableListOf<HeaderFooterStory>()
-        stylesRoot.descendantsNs(Ns.STYLE, "master-page").forEach { master ->
+        // Master pages enumerate in the same order as [collectSections], so
+        // the loop index matches `SectionStyle.index` for scoping (WF-J18).
+        stylesRoot.descendantsNs(Ns.STYLE, "master-page").forEachIndexed { masterIndex, master ->
             val children = master.childNodes
             for (index in 0 until children.length) {
                 val child = children.item(index)
                 if (child !is Element) continue
                 when {
-                    child.matchesNs(Ns.STYLE, "header") -> stories += story(child, HeaderFooterKind.HEADER, HeaderFooterVariant.DEFAULT)
-                    child.matchesNs(Ns.STYLE, "footer") -> stories += story(child, HeaderFooterKind.FOOTER, HeaderFooterVariant.DEFAULT)
-                    child.matchesNs(Ns.STYLE, "header-first") -> stories += story(child, HeaderFooterKind.HEADER, HeaderFooterVariant.FIRST)
-                    child.matchesNs(Ns.STYLE, "footer-first") -> stories += story(child, HeaderFooterKind.FOOTER, HeaderFooterVariant.FIRST)
-                    child.matchesNs(Ns.STYLE, "header-left") -> stories += story(child, HeaderFooterKind.HEADER, HeaderFooterVariant.EVEN)
-                    child.matchesNs(Ns.STYLE, "footer-left") -> stories += story(child, HeaderFooterKind.FOOTER, HeaderFooterVariant.EVEN)
+                    child.matchesNs(Ns.STYLE, "header") -> stories += story(
+                        child,
+                        HeaderFooterKind.HEADER,
+                        HeaderFooterVariant.DEFAULT,
+                        masterIndex
+                    )
+
+                    child.matchesNs(Ns.STYLE, "footer") -> stories += story(
+                        child,
+                        HeaderFooterKind.FOOTER,
+                        HeaderFooterVariant.DEFAULT,
+                        masterIndex
+                    )
+
+                    child.matchesNs(Ns.STYLE, "header-first") -> stories += story(
+                        child,
+                        HeaderFooterKind.HEADER,
+                        HeaderFooterVariant.FIRST,
+                        masterIndex
+                    )
+
+                    child.matchesNs(Ns.STYLE, "footer-first") -> stories += story(
+                        child,
+                        HeaderFooterKind.FOOTER,
+                        HeaderFooterVariant.FIRST,
+                        masterIndex
+                    )
+
+                    child.matchesNs(Ns.STYLE, "header-left") -> stories += story(
+                        child,
+                        HeaderFooterKind.HEADER,
+                        HeaderFooterVariant.EVEN,
+                        masterIndex
+                    )
+
+                    child.matchesNs(Ns.STYLE, "footer-left") -> stories += story(
+                        child,
+                        HeaderFooterKind.FOOTER,
+                        HeaderFooterVariant.EVEN,
+                        masterIndex
+                    )
                 }
             }
         }
         return stories
     }
 
-    private fun story(element: Element, kind: HeaderFooterKind, variant: HeaderFooterVariant): HeaderFooterStory =
+    private fun story(
+        element: Element,
+        kind: HeaderFooterKind,
+        variant: HeaderFooterVariant,
+        sectionIndex: Int
+    ): HeaderFooterStory =
         HeaderFooterStory(
             kind = kind,
             variant = variant,
             blocks = blockMapper.parseBlocks(element),
-            anchor = SourceAnchor(context.part, "style:${element.localName}")
+            anchor = SourceAnchor(context.part, "style:${element.localName}"),
+            sectionIndices = setOf(sectionIndex)
         )
 }

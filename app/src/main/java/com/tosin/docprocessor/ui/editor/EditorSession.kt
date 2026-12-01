@@ -54,7 +54,9 @@ class EditorSession(
 
     var documentElements: List<DocumentElement>
         get() = documentElementsState.value
-        internal set(value) { documentElementsState.value = value }
+        internal set(value) {
+            documentElementsState.value = value
+        }
 
     internal val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -67,6 +69,10 @@ class EditorSession(
 
     internal val _diagnostics = MutableStateFlow<List<ParseDiagnostic>>(emptyList())
     val diagnostics: StateFlow<List<ParseDiagnostic>> = _diagnostics.asStateFlow()
+
+    /** Index of the block changed by the latest mutation (TODO2 Phase 4). */
+    internal val _editIndex = MutableStateFlow<Int?>(null)
+    val editIndex: StateFlow<Int?> = _editIndex.asStateFlow()
 
     /** Null in JVM tests/harnesses, where Android Context APIs are unavailable. */
     internal val imageLoader: DocumentImageLoader?
@@ -94,6 +100,12 @@ class EditorSession(
     internal var pendingCharacterFormat: CharacterFormat? = null
     internal var pendingClearFormatting = false
 
+    /** Disarms pending collapsed-caret format (caret move, commit, mode change). */
+    internal fun clearPendingCharacterFormat() {
+        pendingCharacterFormat = null
+        pendingClearFormatting = false
+    }
+
     // WF-S10/S11: print/PDF options mirrored as compose state.
     internal var printScalePercent by mutableStateOf<Int?>(null)
     internal var printSettings by mutableStateOf(PrintSettings())
@@ -109,7 +121,9 @@ class EditorSession(
 
     internal var autosaveDebounceMs: Long
         get() = autosave.debounceMs
-        set(value) { autosave.debounceMs = value }
+        set(value) {
+            autosave.debounceMs = value
+        }
 
     init {
         // Star state is shared with Home through HomePreferences.
@@ -136,9 +150,6 @@ class EditorSession(
 
     internal fun onContentChangedForAutosave() = autosave.onContentChanged()
 
-    internal fun canMutateDraft(): Boolean =
-        _uiState.value.editorMode == EditorMode.EDIT && !_uiState.value.isReadOnly
-
     internal fun canEditBlocks(): Boolean =
         _uiState.value.editorMode == EditorMode.EDIT && !_uiState.value.isReadOnly
 
@@ -155,6 +166,7 @@ class EditorSession(
     ) {
         if (newElements == documentElements) return
         editHistory.recordBefore(documentElements, label, coalesceKey)
+        _editIndex.value = firstChangedIndex(documentElements, newElements)
         documentElements = newElements
         refreshHistoryFlags()
         refreshCharacterFormatState()
@@ -164,12 +176,15 @@ class EditorSession(
         onMutation?.invoke(refreshOutline)
     }
 
-    internal fun applyDraftMutation(
-        newElements: List<DocumentElement>,
-        label: String = "edit"
-    ) {
-        if (!canMutateDraft()) return
-        applyMutation(newElements, label)
+    private fun firstChangedIndex(
+        before: List<DocumentElement>,
+        after: List<DocumentElement>
+    ): Int? {
+        if (before.size != after.size) return null
+        for (index in before.indices) {
+            if (before[index] != after[index]) return index
+        }
+        return null
     }
 
     internal fun refreshHistoryFlags() {
@@ -191,6 +206,7 @@ class EditorSession(
                         .effective(el.spans, sel.min, sel.max)
                 } else null
             }
+
             is DocumentSelection.Parts -> {
                 val first = sel.parts.firstOrNull()
                 val el = first?.let { id -> documentElements.firstOrNull { it.id == id.elementId } }
@@ -199,6 +215,7 @@ class EditorSession(
                         .effective(el.spans, first.min, first.max)
                 } else null
             }
+
             null -> null
         }
         if (_uiState.value.characterFormat != state) {
@@ -262,7 +279,8 @@ class EditorSession(
             activeSelection = null,
             pendingFocusElementId = null,
             pendingFocusOffset = 0,
-            pendingSelectAllElementId = null
+            pendingSelectAllElementId = null,
+            focusedElementId = null
         )
     }
 
@@ -290,6 +308,7 @@ class EditorSession(
         _currentDocument.value = updatedDocument
         _uiState.value = _uiState.value.copy(
             documentData = updatedDocument,
+            styleCatalogue = parsedDocument.styles,
             hasUnsavedChanges = hasUnsavedChanges,
             outline = if (refreshOutline) DocumentOutlinePolicy.outline(documentElements) else _uiState.value.outline,
             errorMessage = null
@@ -297,4 +316,3 @@ class EditorSession(
         onContentChangedForAutosave()
     }
 }
-

@@ -1,0 +1,28 @@
+{
+  "blockCount": 2,
+  "noteCount": 0,
+  "format": "DOCX",
+  "parseError": "",
+  "textLength": 47,
+  "packagePartCount": 8,
+  "opaqueNodeCount": 0,
+  "mediaPartCount": 0,
+  "commentCount": 0,
+  "styleIds": [
+    "Heading1",
+    "Heading2",
+    "Heading3",
+    "Normal"
+  ],
+  "diagnostics": ["WARNING|-|package"],
+  "textHash": "3bf8e4b51896fffd02e42d58f6ced5713861ff54abe7566da33dfa75e27fcd7b",
+  "sectionCount": 1,
+  "resourceCount": 0,
+  "compatibility": "PRESERVED_NOT_RENDERED",
+  "elementTypeCounts": {
+    "SectionBreak": 1,
+    "Text": 5,
+    "Paragraph": 1
+  },
+  "headerFooterCount": 0
+}

@@ -2,51 +2,246 @@ package com.tosin.docprocessor.data.repository
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import com.tosin.docprocessor.domain.model.DocumentData
-import com.tosin.docprocessor.domain.model.DocumentElement
-import com.tosin.docprocessor.domain.model.MimeTypes
-import com.tosin.docprocessor.domain.document.ParseResult
+import com.tosin.docprocessor.data.diagnostics.CrashReporter
+import com.tosin.docprocessor.data.diagnostics.NoopCrashReporter
+import com.tosin.docprocessor.data.diagnostics.ParseDiagnosticsReporter
+import com.tosin.docprocessor.data.parser.DocumentFormatResolver
 import com.tosin.docprocessor.data.parser.ParserFactory
-import com.tosin.docprocessor.data.parser.internal.models.TextSpan
-import com.tosin.docprocessor.data.writer.WriterFactory
+import com.tosin.docprocessor.data.parser.text.PlainTextDocumentParser
 import com.tosin.docprocessor.data.writer.DocumentOutputFormatResolver
+import com.tosin.docprocessor.data.writer.WriterFactory
 import com.tosin.docprocessor.data.writer.common.LegacyDocumentExportAdapter
-import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.withContext
-import java.io.File
+import com.tosin.docprocessor.domain.document.CompatibilityLevel
+import com.tosin.docprocessor.domain.document.ParseDiagnostic
+import com.tosin.docprocessor.domain.document.ParseResult
 import com.tosin.docprocessor.domain.document.model.ParsedDocument
-import com.tosin.docprocessor.data.writer.common.DocumentTemplateFactory
+import com.tosin.docprocessor.domain.model.DocumentData
+import com.tosin.docprocessor.domain.model.DocumentFormat
+import com.tosin.docprocessor.domain.model.DocumentTemplate
+import com.tosin.docprocessor.domain.model.MimeTypes
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 
+/**
+ * SAF-backed [DocumentRepository] implementation.
+ *
+ * URI reads/writes and MIME heuristics stay on the facade; file flows, SAF CRUD
+ * and diagnostics/resource support are delegated to private collaborators.
+ */
 class DocumentRepositoryImpl @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val parserFactory: ParserFactory,
     private val writerFactory: WriterFactory,
-    private val exportAdapter: LegacyDocumentExportAdapter
+    private val exportAdapter: LegacyDocumentExportAdapter,
+    private val parseDiagnosticsReporter: ParseDiagnosticsReporter = ParseDiagnosticsReporter.Noop,
+    private val crashReporter: CrashReporter = NoopCrashReporter
 ) : DocumentRepository {
 
+    private val support = DocumentRepositorySupport(context, writerFactory, crashReporter)
+    private val flowOps = DocumentRepositoryFlowOps(
+        context = context,
+        parserFactory = parserFactory,
+        exportAdapter = exportAdapter,
+        parseDiagnosticsReporter = parseDiagnosticsReporter,
+        support = support,
+        getFileName = { uri -> getFileName(uri) }
+    )
+
+    /** Reads and parses a document from a SAF URI with full diagnostics. */
     override suspend fun readDocumentFromUri(uri: Uri): ParseResult {
         val contentResolver = context.contentResolver
         val fileName = getFileName(uri)
-        val mimeType = contentResolver.getType(uri) ?: MimeTypes.fromExtension(fileName.substringAfterLast('.', "")) ?: ""
+        val reportedMime = contentResolver.getType(uri)
 
-        return contentResolver.openInputStream(uri)?.use { inputStream ->
-            parseStreamReport(inputStream.readBytes(), mimeType)
-        } ?: ParseResult(content = plainTextDocument("Failed to open file"))
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: return ParseResult(
+                content = support.plainTextDocument("Failed to open file"),
+                diagnostics = listOf(
+                    ParseDiagnostic(
+                        severity = ParseDiagnostic.Severity.ERROR,
+                        message = "Could not open file: $uri"
+                    )
+                )
+            )
+
+        // Pass a 1 KB prefix: PDF detection tolerates a junk header offset, and
+        // ZIP/CFB signatures only inspect the first few bytes anyway.
+        val magic = bytes.copyOfRange(0, minOf(bytes.size, MAGIC_PREFIX_LENGTH))
+        val isZip = DocumentFormatResolver.isZipPackage(magic)
+        val zipEntries = if (isZip) DocumentFormatResolver.sniffZipEntries(bytes) else null
+        val format = DocumentFormatResolver.resolve(
+            fileName = fileName,
+            reportedMime = reportedMime,
+            magic = magic,
+            zipEntries = zipEntries,
+            odfMimetype = if (isZip) DocumentFormatResolver.sniffMimetypeValue(bytes) else null
+        )
+
+        if (format == DocumentFormat.ODF_OTHER) {
+            return ParseResult(
+                diagnostics = listOf(
+                    ParseDiagnostic(
+                        severity = ParseDiagnostic.Severity.ERROR,
+                        message = "This ODF document ($fileName) is not a text document " +
+                                "(for example a spreadsheet or presentation) and cannot be opened."
+                    )
+                ),
+                compatibility = CompatibilityLevel.UNSUPPORTED_WITH_WARNING
+            )
+        }
+
+        val resolvedMime = DocumentFormatResolver.mimeTypeFor(format)
+        if (resolvedMime != null) {
+            return runCatching { flowOps.parseStreamReport(bytes, resolvedMime) }
+                .getOrElse { failure ->
+                    support.recordParseFailure(failure, fileName)
+                    ParseResult(
+                        diagnostics = listOf(
+                            ParseDiagnostic(
+                                severity = ParseDiagnostic.Severity.ERROR,
+                                message = failure.message ?: "Failed to parse document"
+                            )
+                        ),
+                        compatibility = CompatibilityLevel.UNSUPPORTED_WITH_WARNING,
+                        sourceMimeType = sourceMimeFor(fileName, reportedMime, resolvedMime)
+                    )
+                }.let { result ->
+                    val withMime = if (result.sourceMimeType != null) result
+                    else result.copy(sourceMimeType = sourceMimeFor(fileName, reportedMime, resolvedMime))
+                    val withXhtml = if (reportedMime?.substringBefore(';')?.trim()?.lowercase() == "application/xhtml+xml") {
+                        withMime.copy(
+                            diagnostics = withMime.diagnostics + ParseDiagnostic(
+                                severity = ParseDiagnostic.Severity.INFO,
+                                message = "XHTML document was parsed as HTML."
+                            )
+                        )
+                    } else withMime
+                    withMarkdownHint(withXhtml, fileName)
+                }
+        }
+
+        // Not an openable office package. Genuine text still opens as a plain
+        // document; binary content is rejected with a diagnostic instead of being
+        // dumped into the editor as mojibake.
+        return if (isTextual(fileName, reportedMime, bytes)) {
+            parsePlainTextReport(bytes)
+        } else {
+            ParseResult(
+                diagnostics = listOf(
+                    ParseDiagnostic(
+                        severity = ParseDiagnostic.Severity.ERROR,
+                        message = "Unsupported or invalid document format: $fileName"
+                    )
+                ),
+                compatibility = CompatibilityLevel.UNSUPPORTED_WITH_WARNING
+            )
+        }
     }
 
+    /**
+     * Variant-aware MIME for recents: `.docm`/`.dotx`/`.dotm` must not collapse
+     * to the plain DOCX MIME or they would reopen/save under the wrong type.
+     */
+    private fun sourceMimeFor(fileName: String, reportedMime: String?, resolvedMime: String?): String? {
+        if (resolvedMime == null) return reportedMime?.takeIf { it.isNotBlank() }
+        if (resolvedMime != MimeTypes.DOCX) return resolvedMime
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        MimeTypes.fromExtension(ext)?.takeIf { it != MimeTypes.DOCX }?.let { return it }
+        val mime = reportedMime?.substringBefore(';')?.trim()?.lowercase()
+        return if (mime in OOXML_VARIANT_MIMES) mime else resolvedMime
+    }
+
+    private fun isTextual(fileName: String, reportedMime: String?, bytes: ByteArray): Boolean {
+        val mime = reportedMime?.lowercase().orEmpty()
+        if (mime.startsWith("text/") || mime == "application/json") return true
+        val extension = fileName.substringAfterLast('.', "").lowercase()
+        return extension in TEXT_EXTENSIONS && bytes.none { it == 0.toByte() }
+    }
+
+    /** Markdown renders as plain text for now; tell the user it isn't rendered. */
+    private fun withMarkdownHint(result: ParseResult, fileName: String): ParseResult {
+        val extension = fileName.substringAfterLast('.', "").lowercase()
+        if (extension !in MARKDOWN_EXTENSIONS) return result
+        return result.copy(
+            diagnostics = result.diagnostics + ParseDiagnostic(
+                severity = ParseDiagnostic.Severity.INFO,
+                message = "Markdown file opened as plain text; formatting is not rendered."
+            )
+        )
+    }
+
+    /** Fallback text path: runs the real parser so paragraphs/encoding behave like TXT imports. */
+    private suspend fun parsePlainTextReport(bytes: ByteArray): ParseResult =
+        PlainTextDocumentParser().parseWithReport(java.io.ByteArrayInputStream(bytes))
+            .getOrElse {
+                ParseResult(content = support.plainTextDocument(bytes.toString(Charsets.UTF_8)))
+            }
+
+    /** Writes the parsed document back to its SAF URI. */
     override suspend fun saveDocumentToUri(uri: Uri, document: ParsedDocument) {
-        val fileName = getFileName(uri)
-        val mimeType = DocumentOutputFormatResolver.resolve(fileName, context.contentResolver.getType(uri))
-        context.contentResolver.openOutputStream(uri, "w")?.use { outputStream ->
-            writeDocument(document, mimeType, outputStream)
-        } ?: throw IllegalStateException("Could not open output stream for URI: $uri")
+        try {
+            val fileName = getFileName(uri)
+            val mimeType = DocumentOutputFormatResolver.resolve(fileName, context.contentResolver.getType(uri))
+            // Generate and validate entirely in memory: a writer/validation failure
+            // must not truncate the user's existing file (WF-A27).
+            val rendered = ByteArrayOutputStream()
+            support.writeDocument(document, mimeType, rendered)
+            val bytes = rendered.toByteArray()
+            val stagedUri = stageForAtomicReplace(uri, fileName, mimeType, bytes)
+            if (stagedUri == null) {
+                context.contentResolver.openOutputStream(uri, "wt")?.use { outputStream ->
+                    outputStream.write(bytes)
+                } ?: throw IllegalStateException("Could not open output stream for URI: $uri")
+            } else {
+                val renamed = flowOps.renameDocument(stagedUri, fileName)
+                try {
+                    if (!flowOps.deleteDocument(uri)) {
+                        flowOps.deleteDocument(renamed)
+                        throw IllegalStateException("Provider could not replace the original document")
+                    }
+                } catch (failure: Exception) {
+                    runCatching { flowOps.deleteDocument(renamed) }
+                    throw failure
+                }
+            }
+        } catch (failure: Exception) {
+            support.recordExportFailure(failure)
+            throw failure
+        }
     }
 
+    override suspend fun deleteDocument(uri: Uri): Boolean = flowOps.deleteDocument(uri)
+
+    /** Writes beside the target and returns the completed temporary document. */
+    private suspend fun stageForAtomicReplace(
+        target: Uri,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ): Uri? {
+        val parent = runCatching { DocumentsContract.findDocumentPath(context.contentResolver, target) }
+            .getOrNull() ?: return null
+        val parentId = parent.path.dropLast(1).lastOrNull() ?: parent.rootId
+        val parentUri = DocumentsContract.buildDocumentUri(target.authority, parentId)
+        val tempName = ".${fileName}.${java.util.UUID.randomUUID()}.tmp"
+        val tempUri = runCatching {
+            DocumentsContract.createDocument(context.contentResolver, parentUri, mimeType, tempName)
+        }.getOrNull() ?: return null
+        try {
+            context.contentResolver.openOutputStream(tempUri, "w")?.use { it.write(bytes) }
+                ?: throw IllegalStateException("Could not write staged document")
+            return tempUri
+        } catch (failure: Exception) {
+            runCatching { flowOps.deleteDocument(tempUri) }
+            throw failure
+        }
+    }
+
+    /** Best-effort display name for a SAF URI. */
     override suspend fun getFileName(uri: Uri): String {
         var name = ""
         runCatching {
@@ -63,166 +258,73 @@ class DocumentRepositoryImpl @Inject constructor(
         return name
     }
 
-
-    override fun loadDocument(filePath: String): Flow<DocumentData> = flow {
-        val file = File(filePath)
-        if (!file.exists()) {
-            throw IllegalArgumentException("File not found: $filePath")
-        }
-        val document = parseDocument(filePath)
-        emit(document)
-    }
-
-    override fun saveDocument(document: DocumentData): Flow<Unit> = flow {
-        val file = File(document.id.ifEmpty { document.filename })
-        file.outputStream().use { outputStream ->
-            val name = file.name.ifBlank { document.filename }
-            val mimeType = DocumentOutputFormatResolver.resolve(name, MimeTypes.fromExtension(document.format))
-            val parsed = exportAdapter.adapt(document.content)
-            writeDocument(parsed, mimeType, outputStream, document.content)
-        }
-        emit(Unit)
-    }
-
-    override suspend fun parseDocument(filePath: String): DocumentData =
-        withContext(Dispatchers.IO) {
-            val file = File(filePath)
-            val fileName = file.name
-            val mimeType = MimeTypes.fromExtension(file.extension).orEmpty()
-            val content = file.inputStream().use { inputStream -> parseStream(inputStream, mimeType) }
-
-            DocumentData(
-                id = file.absolutePath,
-                filename = fileName,
-                content = content,
-                format = file.extension
-            )
-        }
-
-    override suspend fun createNewDocument(uri: Uri) {
-        val fileName = getFileName(uri)
-        val mimeType = DocumentOutputFormatResolver.resolve(fileName, context.contentResolver.getType(uri))
-        context.contentResolver.openOutputStream(uri)?.use { outputStream ->
-            writeDocument(DocumentTemplateFactory.createDefault(mimeType), mimeType, outputStream, emptyList())
-        } ?: throw IllegalStateException("Could not open output stream for URI: $uri")
-    }
-
-    private suspend fun parseStream(
-        inputStream: java.io.InputStream,
-        mimeType: String
-    ): List<DocumentElement> {
-        val bytes = inputStream.readBytes()
-        val richParser = parserFactory.createRichParser(bytes, mimeType)
-        if (richParser != null) {
-            val report = runCatching {
-                richParser.parseWithReport(java.io.ByteArrayInputStream(bytes)).getOrNull()
-            }.getOrNull()
-            if (report != null) {
-                return materializeResources(report).content
-            }
-        }
-        val parser = parserFactory.createLegacyParser(mimeType)
-        return parser?.parse(java.io.ByteArrayInputStream(bytes))?.getOrThrow()
-            ?: plainTextDocument(bytes.toString(Charsets.UTF_8))
-    }
-
-    /** Rich parse path: returns the full [ParseResult] with diagnostics and the legacy projection. */
-    private suspend fun parseStreamReport(bytes: ByteArray, mimeType: String): ParseResult {
-        val parser = parserFactory.createRichParser(bytes, mimeType)
-            ?: return ParseResult(content = plainTextDocument(bytes.toString(Charsets.UTF_8)))
-        return materializeResources(parser.parseWithReport(java.io.ByteArrayInputStream(bytes)).getOrThrow())
-    }
-
-    /**
-     * Writes parsed resource bytes to the app cache so image renderers can load
-     * them by file path, then remaps [DocumentElement.Image] source URIs to those
-     * files. Logical URIs are preserved in the rich [ParseResult.document]; only
-     * the temporary legacy projection is rewritten.
-     */
-    private fun materializeResources(result: ParseResult): ParseResult {
-        if (result.document.resources.isEmpty()) return result
-        val cacheDir = File(context.cacheDir, "media").apply { mkdirs() }
-        val pathById = result.document.resources.mapValues { (id, resource) ->
-            resource.bytes?.let { bytes ->
-                val file = File(cacheDir, id.map { if (it == '/') '_' else it }.joinToString(""))
-                if (!file.exists()) file.writeBytes(bytes)
-                file.absolutePath
-            }
-        }
-        if (pathById.values.none { it != null }) return result
-        val remapped = result.content.map { element ->
-            if (element is DocumentElement.Image) {
-                pathById[element.sourceUri]?.let { element.copy(sourceUri = it) } ?: element
-            } else {
-                element
-            }
-        }
-        return result.copy(content = remapped)
-    }
-
-    private fun plainTextDocument(text: String): List<DocumentElement> =
-        listOf(DocumentElement.Paragraph(spans = listOf(TextSpan(text = text))))
-
-    private suspend fun writeDocument(
-        document: ParsedDocument,
-        mimeType: String,
-        outputStream: java.io.OutputStream,
-        plainTextContent: List<DocumentElement>? = null
-    ) {
-        val writer = writerFactory.createWriter(mimeType)
-        if (writer != null) {
-            writer.write(document, outputStream)
-        } else if (mimeType.startsWith("text/")) {
-            outputStream.writer(Charsets.UTF_8).apply {
-                write(plainTextContent?.toPlainText() ?: document.blocks.joinToString("\n") { block ->
-                    when (block) {
-                        is com.tosin.docprocessor.domain.document.model.BlockNode.Paragraph ->
-                            block.inlines.joinToString("") { inlineText(it) }
-                        is com.tosin.docprocessor.domain.document.model.BlockNode.Heading ->
-                            block.inlines.joinToString("") { inlineText(it) }
-                        else -> ""
-                    }
-                })
-                flush()
-            }
-        } else {
-            throw IllegalArgumentException("Unsupported output format: $mimeType")
-        }
-    }
-
-    private fun inlineText(inline: com.tosin.docprocessor.domain.document.model.InlineNode): String =
-        when (inline) {
-            is com.tosin.docprocessor.domain.document.model.InlineNode.Text -> inline.text
-            is com.tosin.docprocessor.domain.document.model.InlineNode.Span -> inline.children.joinToString("") { inlineText(it) }
-            is com.tosin.docprocessor.domain.document.model.InlineNode.Hyperlink -> inline.children.joinToString("") { inlineText(it) }
-            is com.tosin.docprocessor.domain.document.model.InlineNode.Break -> "\n"
-            is com.tosin.docprocessor.domain.document.model.InlineNode.Tab -> "\t"
-            else -> ""
-        }
-
-    private fun List<DocumentElement>.toPlainText(): String =
-        joinToString("\n") { element ->
-            when (element) {
-                is DocumentElement.Paragraph -> buildString {
-                    element.listLabel?.let {
-                        append(it)
-                        append(' ')
-                    }
-                    append(element.spans.joinToString("") { it.text })
+    /** Best-effort byte size for a SAF URI. */
+    override suspend fun getFileSize(uri: Uri): Long {
+        val columnSize = runCatching {
+            context.contentResolver.query(
+                uri, arrayOf(OpenableColumns.SIZE), null, null, null
+            )?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (index != -1 && cursor.moveToFirst() && !cursor.isNull(index)) {
+                    cursor.getLong(index)
+                } else {
+                    null
                 }
-                is DocumentElement.SectionHeader -> element.text
-                is DocumentElement.Section -> element.properties.toString()
-                is DocumentElement.HeaderFooter -> element.content.text
-                is DocumentElement.Note -> element.info.text
-                is DocumentElement.Comment -> element.info.text
-                is DocumentElement.Bookmark -> element.info.name
-                is DocumentElement.Field -> element.info.instruction
-                is DocumentElement.Metadata -> "${element.info.title ?: element.info.kind}: ${element.info.summary}"
-                is DocumentElement.Drawing -> element.info.kind
-                is DocumentElement.EmbeddedObject -> element.info.description ?: element.info.kind
-                is DocumentElement.Table -> element.rows.joinToString("\n") { row -> row.joinToString("\t") }
-                is DocumentElement.Image -> element.caption ?: element.altText.orEmpty()
-                is DocumentElement.PageBreak -> ""
             }
-        }
+        }.getOrNull()
+        if (columnSize != null && columnSize > 0) return columnSize
+        return runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+        }.getOrNull()?.takeIf { it > 0 } ?: 0L
+    }
+
+    /** Emits a legacy document parsed from a local file path. */
+    override fun loadDocument(filePath: String): Flow<DocumentData> = flowOps.loadDocument(filePath)
+
+    /** Writes a legacy document to its local file path. */
+    override fun saveDocument(document: DocumentData): Flow<Unit> = flowOps.saveDocument(document)
+
+    /** Parses a local file into the legacy document model. */
+    override suspend fun parseDocument(filePath: String): DocumentData = flowOps.parseDocument(filePath)
+
+    /** Creates a blank document at a SAF destination URI. */
+    override suspend fun createNewDocument(uri: Uri) = flowOps.createNewDocument(uri)
+
+    /** Copies a packaged template into a SAF destination URI. */
+    override suspend fun createDocumentFromTemplate(uri: Uri, template: DocumentTemplate) =
+        flowOps.createDocumentFromTemplate(uri, template)
+
+    /** Returns the provider-reported MIME type, or null when unavailable. */
+    override suspend fun getMimeType(uri: Uri): String? = flowOps.getMimeType(uri)
+
+    /** Renames a SAF document and returns the provider's updated URI. */
+    override suspend fun renameDocument(uri: Uri, newName: String): Uri =
+        flowOps.renameDocument(uri, newName)
+
+    /** Moves a SAF document into a destination tree and returns its new URI. */
+    override suspend fun moveDocument(uri: Uri, destinationTreeUri: Uri): Uri =
+        flowOps.moveDocument(uri, destinationTreeUri)
+
+    /** Creates a new document inside a SAF tree. */
+    override suspend fun createDocumentInTree(
+        treeUri: Uri,
+        displayName: String,
+        mimeType: String
+    ): Uri? = flowOps.createDocumentInTree(treeUri, displayName, mimeType)
+
+    /** Streams bytes between SAF documents and returns the byte count. */
+    override suspend fun copyDocument(sourceUri: Uri, destUri: Uri): Long =
+        flowOps.copyDocument(sourceUri, destUri)
+
+    private companion object {
+        const val MAGIC_PREFIX_LENGTH = 1024
+
+        /** OOXML word-processing variant MIMEs that still parse as DOCX (lowercase). */
+        private val OOXML_VARIANT_MIMES = setOf(
+            MimeTypes.DOCM.lowercase(), MimeTypes.DOTX.lowercase(), MimeTypes.DOTM.lowercase(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml"
+        )
+        val TEXT_EXTENSIONS = setOf("txt", "md", "markdown", "csv", "log")
+        val MARKDOWN_EXTENSIONS = setOf("md", "markdown")
+    }
 }

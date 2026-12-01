@@ -1,6 +1,8 @@
 package com.tosin.docprocessor.ui.editor.layouts
 
+import android.content.Context
 import android.net.Uri
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -10,18 +12,22 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import com.tosin.docprocessor.data.local.HomePreferences
 import com.tosin.docprocessor.data.local.dao.RecentFileDao
 import com.tosin.docprocessor.data.local.entities.RecentFile
 import com.tosin.docprocessor.data.parser.internal.models.TextSpan
 import com.tosin.docprocessor.data.repository.DocumentRepository
 import com.tosin.docprocessor.domain.document.ParseResult
+import com.tosin.docprocessor.domain.document.model.ParsedDocument
 import com.tosin.docprocessor.domain.model.DocumentData
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.model.EditorMode
+import com.tosin.docprocessor.data.writer.common.LegacyDocumentExportAdapter
 import com.tosin.docprocessor.ui.editor.EditorViewModel
 import com.tosin.docprocessor.ui.editor.layouts.print.PrintLayout
 import kotlinx.coroutines.flow.Flow
@@ -93,6 +99,34 @@ class PreviewEditGestureTest {
     }
 
     @Test
+    fun noBlockDragHandlesRenderInEditMode() {
+        val first = DocumentElement.Paragraph(id = "first", spans = listOf(TextSpan("First")))
+        val second = DocumentElement.Paragraph(id = "second", spans = listOf(TextSpan("Second")))
+        val viewModel = createEditorViewModel(listOf(first, second))
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                MobileLayout(
+                    viewModel = viewModel,
+                    focusRequester = remember { FocusRequester() },
+                    isEditable = true
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("block-drag-handle-first").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("block-drag-handle-second").assertDoesNotExist()
+
+        composeTestRule.runOnIdle { viewModel.setFocusedElement("first") }
+        composeTestRule.onNodeWithTag("block-drag-handle-first").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("block-drag-handle-second").assertDoesNotExist()
+
+        composeTestRule.runOnIdle { viewModel.setFocusedElement("second") }
+        composeTestRule.onNodeWithTag("block-drag-handle-first").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("block-drag-handle-second").assertDoesNotExist()
+    }
+
+    @Test
     fun printPreviewDoubleTapUsesCurrentModeInsteadOfStalePointerInputState() {
         val viewModel = createEditorViewModel()
         val isEditable = mutableStateOf(true)
@@ -137,7 +171,7 @@ class PreviewEditGestureTest {
 
             override suspend fun saveDocumentToUri(
                 uri: Uri,
-                content: List<DocumentElement>
+                document: ParsedDocument
             ) {
                 error("Not used in this test")
             }
@@ -154,6 +188,13 @@ class PreviewEditGestureTest {
             override suspend fun createNewDocument(uri: Uri) {
                 error("Not used in this test")
             }
+
+            override suspend fun createDocumentFromTemplate(
+                uri: Uri,
+                template: com.tosin.docprocessor.domain.model.DocumentTemplate
+            ) {
+                error("Not used in this test")
+            }
         },
         recentFileDao = object : RecentFileDao {
             override fun getRecentFiles(): Flow<List<RecentFile>> = emptyFlow()
@@ -161,11 +202,22 @@ class PreviewEditGestureTest {
             override suspend fun insertFile(file: RecentFile) {
             }
 
+            override suspend fun updateFile(oldUri: String, file: RecentFile) {
+            }
+
             override suspend fun deleteFile(uri: String) {
                 error("Not used in this test")
             }
 
             override suspend fun pruneOldFiles(): Int = error("Not used in this test")
-        }
+        },
+        exportAdapter = LegacyDocumentExportAdapter(),
+        templateProvider = object : com.tosin.docprocessor.data.templates.TemplateProvider {
+            override fun listTemplates() = emptyList<com.tosin.docprocessor.domain.model.DocumentTemplate>()
+        },
+        homePreferences = HomePreferences(
+            InstrumentationRegistry.getInstrumentation().targetContext
+                .getSharedPreferences("test_home_prefs", Context.MODE_PRIVATE)
+        )
     )
 }

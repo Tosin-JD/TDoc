@@ -3,6 +3,9 @@ package com.tosin.docprocessor.domain.document
 import com.tosin.docprocessor.domain.document.model.InlineNode
 import com.tosin.docprocessor.domain.document.model.BreakKind
 import com.tosin.docprocessor.domain.document.model.style.TextStyle
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 /**
  * Evaluates deterministic document fields against a render context. Pure and
@@ -19,7 +22,15 @@ object FieldEvaluator {
         val sectionNumber: Int? = null,
         val sectionName: String? = null,
         val date: String? = null,
-        val styleReferences: Map<String, String> = emptyMap()
+        val styleReferences: Map<String, String> = emptyMap(),
+        /** Pre-formatted page label (WF-K10); preferred over [pageNumber]. */
+        val pageNumberText: String? = null,
+        /** Pre-formatted total-pages label (WF-K11); preferred over [pageCount]. */
+        val pageCountText: String? = null,
+        /** Pages in the current section only (WF-K11 `SECTIONPAGES`). */
+        val sectionPageCount: Int? = null,
+        /** Pre-formatted section page-count label. */
+        val sectionPageCountText: String? = null
     )
 
     /**
@@ -28,9 +39,11 @@ object FieldEvaluator {
      */
     fun evaluate(field: InlineNode.Field, context: FieldContext): List<InlineNode> {
         val computed = when (field.kind?.uppercase()) {
-            "PAGE" -> context.pageNumber?.toString()
-            "NUMPAGES" -> context.pageCount?.toString()
-            "SECTIONPAGES" -> context.pageCount?.toString()
+            "PAGE" -> context.pageNumberText ?: context.pageNumber?.toString()
+            "NUMPAGES" -> context.pageCountText ?: context.pageCount?.toString()
+            "SECTIONPAGES" -> context.sectionPageCountText
+                ?: context.sectionPageCount?.toString()
+
             "SECTION" -> context.sectionNumber?.toString() ?: context.sectionName
             "STYLEREF" -> {
                 val requestedStyle = field.instruction.trim()
@@ -38,12 +51,74 @@ object FieldEvaluator {
                     .trim().trim('"')
                 context.styleReferences[requestedStyle]
             }
-            "DATE", "TIME" -> context.date
+
+            "DATE" -> formatDateTime(field, context.date, dateOnly = true)
+            "TIME" -> formatDateTime(field, context.date, dateOnly = false)
             else -> null
         }
         if (computed == null) return field.result
         val cachedStyle = field.result.firstOrNull() as? InlineNode.Text
         return listOf(InlineNode.Text(computed, cachedStyle?.style ?: TextStyle(), field.anchor))
+    }
+
+    /**
+     * `DATE \@ "format"` / `TIME \@ "format"` (WF-L2). Supports `yyyy`, `MM`,
+     * `dd`, `HH`, `mm`, `ss` and locale defaults; unknown patterns fall back
+     * to the ISO cached value.
+     */
+    private fun formatDateTime(
+        field: InlineNode.Field,
+        rawDate: String?,
+        dateOnly: Boolean
+    ): String? {
+        if (rawDate == null) return null
+        val pattern = dateTimePattern(field.instruction)
+        val temporal = parseTemporal(rawDate) ?: return rawDate
+        if (pattern == null) {
+            return if (dateOnly) temporal.first.toString()
+            else temporal.second?.toString() ?: temporal.first.toString()
+        }
+        return runCatching {
+            temporal.second?.let { dateTime ->
+                DateTimeFormatter.ofPattern(pattern).format(dateTime)
+            } ?: DateTimeFormatter.ofPattern(pattern).format(temporal.first)
+        }.getOrNull() ?: temporal.first.toString()
+    }
+
+    /** Extracts the quoted `\@ "…"` pattern from a field instruction. */
+    private fun dateTimePattern(instruction: String): String? {
+        val match = Regex("""\\@\s*"([^"]+)"""").find(instruction) ?: return null
+        val raw = match.groupValues[1]
+        // Map common Word date-picture tokens to java.time patterns.
+        return raw
+            .replace("yyyy", "yyyy").replace("yy", "yy")
+            .replace("MMMM", "MMMM").replace("MMM", "MMM")
+            .replace("MM", "MM").replace("dd", "dd")
+            .replace("HH", "HH").replace("hh", "hh")
+            .replace("mm", "mm").replace("ss", "ss")
+            .let { candidate ->
+                // Reject patterns containing unsupported tokens.
+                if (candidate.any { it == '\\' }) null else candidate
+            }
+    }
+
+    /** (date, optional time) parsed from an ISO-ish cached value. */
+    private fun parseTemporal(raw: String): Pair<LocalDate, LocalDateTime?>? {
+        val trimmed = raw.trim()
+        runCatching { LocalDateTime.parse(trimmed) }.getOrNull()?.let {
+            return it.toLocalDate() to it
+        }
+        runCatching { LocalDate.parse(trimmed) }.getOrNull()?.let {
+            return it to null
+        }
+        // Tolerate "yyyy-MM-ddTHH:mm" style prefixes.
+        val datePart = trimmed.substringBefore('T')
+        runCatching { LocalDate.parse(datePart) }.getOrNull()?.let { date ->
+            val timePart = trimmed.substringAfter('T', "").take(8)
+            val time = runCatching { java.time.LocalTime.parse(timePart) }.getOrNull()
+            return date to time?.let { date.atTime(it) }
+        }
+        return null
     }
 
     /** Plain cached result lines, useful for exposing DOCX TOC entries to consumers. */

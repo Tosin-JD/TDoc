@@ -8,8 +8,15 @@ interface RecentFileDao {
 
     suspend fun insertFile(file: RecentFile)
 
+    /**
+     * Replaces the entry identified by [oldUri] with [file] in one step
+     * (WF-A21 rename / WF-A23 move). [file]'s `lastAccessed` is preserved as
+     * given so the recents ordering does not jump. No-op when [oldUri] is
+     * absent — behaves like [insertFile] then.
+     */
+    suspend fun updateFile(oldUri: String, file: RecentFile)
+
     suspend fun deleteFile(uri: String)
 
     suspend fun pruneOldFiles(): Int
 }
-

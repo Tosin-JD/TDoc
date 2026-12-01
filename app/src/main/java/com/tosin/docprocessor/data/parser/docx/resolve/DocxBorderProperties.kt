@@ -30,11 +30,13 @@ object DocxBorderProperties {
             if (style != null && NO_PAINT_STYLES.contains(style.lowercase())) {
                 return Border(style = style.lowercase(), widthPoints = 0.0)
             }
+            val color = element.wAttr("color")?.takeUnless { it.equals("auto", true) }
+                ?: "auto"
             return Border(
                 style = style,
                 widthPoints = (element.wAttr("sz")?.toIntOrNull() ?: 0) / 8.0,
-                color = element.wAttr("color")?.takeUnless { it.equals("auto", true) },
-                space = Units.twipsToPoints(element.wAttr("space")?.toIntOrNull())
+                color = color,
+                space = element.wAttr("space")?.toDoubleOrNull()
             )
         }
         return CellBorders(
@@ -70,11 +72,13 @@ object DocxBorderProperties {
         if (style != null && NO_PAINT_STYLES.contains(style.lowercase())) {
             return Border(style = style.lowercase(), widthPoints = 0.0)
         }
+        val color = element.wAttr("color")?.takeUnless { it.equals("auto", true) }
+            ?: "auto"
         return Border(
             style = style,
             widthPoints = (element.wAttr("sz")?.toIntOrNull() ?: 0) / 8.0,
-            color = element.wAttr("color")?.takeUnless { it.equals("auto", true) },
-            space = Units.twipsToPoints(element.wAttr("space")?.toIntOrNull())
+            color = color,
+            space = element.wAttr("space")?.toDoubleOrNull()
         )
     }
 

@@ -18,7 +18,18 @@ data class ParseResult(
     val diagnostics: List<ParseDiagnostic> = emptyList(),
     val compatibility: CompatibilityLevel = CompatibilityLevel.RENDERED_SUPPORTED,
     val packageInventory: PackageInventory = PackageInventory(),
-    val preservedParts: List<OpaquePackagePart> = emptyList()
+    val preservedParts: List<OpaquePackagePart> = emptyList(),
+    /**
+     * Canonical MIME type the file was resolved/opened as (e.g. a `.docm`
+     * reports `application/vnd.ms-word.document.macroEnabled.main+xml`).
+     * Null when unknown; used for recents so variant formats reopen correctly.
+     */
+    val sourceMimeType: String? = null,
+    /**
+     * When true the document cannot be edited in place (e.g. a rendered PDF).
+     * The editor shows it read-only; mutations are refused.
+     */
+    val readOnly: Boolean = false
 )
 
 enum class CompatibilityLevel {
@@ -34,9 +45,23 @@ data class ParseDiagnostic(
     val packagePart: String? = null,
     val construct: String? = null,
     val recoverable: Boolean = true,
-    val elementPath: String? = null
+    val elementPath: String? = null,
+    /** Stable code used by UI text, tests and non-fatal reporting. */
+    val code: DiagnosticCode? = null
 ) {
     enum class Severity { INFO, WARNING, ERROR }
+}
+
+/** Stable identifiers for diagnostics; new cases must be added here, not as free-form strings. */
+enum class DiagnosticCode {
+    UNSUPPORTED_BLOCK,
+    UNSUPPORTED_INLINE,
+    PART_PRESERVED,
+    ENCRYPTED_UNSUPPORTED,
+    ZIP_LIMIT_EXCEEDED,
+    VALIDATION_WARNING,
+    FONT_SUBSTITUTED,
+    OTHER
 }
 
 /** Inventory is intentionally metadata-only: package bytes remain owned by data layer. */

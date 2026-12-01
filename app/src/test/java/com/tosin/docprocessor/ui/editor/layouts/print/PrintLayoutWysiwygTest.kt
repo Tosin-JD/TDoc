@@ -13,6 +13,7 @@ import com.tosin.docprocessor.domain.model.layout.ElementIndentation
 import com.tosin.docprocessor.domain.model.layout.PositionedElement
 import com.tosin.docprocessor.ui.editor.renderer.AnnotatedStringMappers
 import com.tosin.docprocessor.ui.editor.renderer.DocumentTextStyleMapper
+import com.tosin.docprocessor.domain.typography.FontSizePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -126,7 +127,8 @@ class PrintLayoutWysiwygTest {
         // Base font size and span font size scaled by 0.5: 16 * 0.5 = 8sp
         assertEquals(8f, scaledModel.textStyle.fontSize.value, 0.01f)
         val spanSize = scaledModel.text.spanStyles.first().item.fontSize.value
-        assertEquals(8f, spanSize, 0.01f)
+        // 16pt -> sp through FontSizePolicy, then scaled by pageScale.
+        assertEquals(FontSizePolicy.toComposeSpValue(16f, pageScale), spanSize, 0.01f)
     }
 
     @Test
@@ -154,7 +156,7 @@ class PrintLayoutWysiwygTest {
         val paragraph = DocumentElement.Paragraph(
             spans = listOf(TextSpan("Indented text")),
             style = ParagraphStyle(
-                indentation = ParagraphIndentation(left = 720) // 720 / 20 = 36 dp
+                indentation = ParagraphIndentation(left = 720) // 720 twips = 36 pt = 80 dp
             )
         )
         val baseStyle = TextStyle(fontSize = 14.sp)
@@ -166,6 +168,7 @@ class PrintLayoutWysiwygTest {
             scale = 0.5f
         )
 
-        assertEquals(18.dp, modelHalfScale.indentStart)
+        // 36 pt -> 80 dp at scale 1, halved by pageScale 0.5.
+        assertEquals(40f, modelHalfScale.indentStart.value, 0.01f)
     }
 }

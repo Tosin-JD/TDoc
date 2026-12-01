@@ -1,0 +1,23 @@
+{
+  "blockCount": 3,
+  "noteCount": 0,
+  "format": "ODT",
+  "parseError": "",
+  "textLength": 32,
+  "packagePartCount": 5,
+  "opaqueNodeCount": 0,
+  "mediaPartCount": 0,
+  "commentCount": 0,
+  "styleIds": ["TDocPageBreak"],
+  "diagnostics": [],
+  "textHash": "2cd3d3c0a69194ba5c61fec7420eec9aaf80a2b1cc761a2911e1262aeb34dd82",
+  "sectionCount": 0,
+  "resourceCount": 0,
+  "compatibility": "RENDERED_SUPPORTED",
+  "elementTypeCounts": {
+    "Span": 3,
+    "Text": 3,
+    "Paragraph": 3
+  },
+  "headerFooterCount": 0
+}

@@ -1,43 +1,13 @@
 package com.tosin.docprocessor.ui.editor.layouts.print
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.LineHeightStyle
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.tosin.docprocessor.core.color.DocumentColorTokens
+import com.tosin.docprocessor.domain.editor.DocumentSelection
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.model.layout.PositionedElement
 import com.tosin.docprocessor.domain.pagination.UnitConverter
-import com.tosin.docprocessor.ui.editor.renderer.DocumentTextStyleMapper
-import kotlin.math.roundToInt
 
 /**
  * Dedicated, metric-matched, single-instance in-place editor for Print Layout.
@@ -45,6 +15,11 @@ import kotlin.math.roundToInt
  * Replaces the multi-field EditablePrintOverlay. Mounts only when the user selects
  * an element to edit, applying exact pageScale to font metrics, zeroing out Compose
  * text field internal padding, and isolating list markers to prevent corruption.
+ *
+ * Paragraph fragments and headings delegate to [ActiveParagraphEditor] and
+ * [ActiveHeaderEditor]; caret/selection plumbing lives in the helpers of
+ * this package. [PageActiveEditorHost] derives merge eligibility before
+ * mounting this dispatcher.
  */
 @Composable
 fun ActivePrintElementEditor(
@@ -53,8 +28,18 @@ fun ActivePrintElementEditor(
     unitConverter: UnitConverter,
     tokens: DocumentColorTokens,
     isDarkMode: Boolean,
-    onCommitParagraph: (AnnotatedString) -> Unit,
-    onCommitHeader: (String) -> Unit,
+    onCommitParagraph: (TextFieldValue) -> Unit,
+    onCommitHeader: (TextFieldValue) -> Unit,
+    onSelectionChange: (DocumentSelection) -> Unit = {},
+    onEnterKey: (Int) -> Unit = {},
+    onBoundaryDelete: (backward: Boolean) -> Unit = {},
+    caretOffset: Int? = null,
+    canMergeBackward: Boolean = true,
+    canMergeForward: Boolean = true,
+    selectAllRequested: Boolean = false,
+    onSelectAllConsumed: () -> Unit = {},
+    onPendingFocusConsumed: () -> Unit = {},
+    activeSelection: DocumentSelection? = null,
     modifier: Modifier = Modifier
 ) {
     when (val element = positionedElement.element) {
@@ -67,9 +52,20 @@ fun ActivePrintElementEditor(
                 tokens = tokens,
                 isDarkMode = isDarkMode,
                 onCommitText = onCommitParagraph,
+                onSelectionChange = onSelectionChange,
+                onEnterKey = onEnterKey,
+                onBoundaryDelete = onBoundaryDelete,
+                absoluteCaretOffset = caretOffset,
+                canMergeBackward = canMergeBackward,
+                canMergeForward = canMergeForward,
+                selectAllRequested = selectAllRequested,
+                onSelectAllConsumed = onSelectAllConsumed,
+                onPendingFocusConsumed = onPendingFocusConsumed,
+                activeSelection = activeSelection,
                 modifier = modifier
             )
         }
+
         is DocumentElement.SectionHeader -> {
             ActiveHeaderEditor(
                 positionedElement = positionedElement,
@@ -78,190 +74,79 @@ fun ActivePrintElementEditor(
                 unitConverter = unitConverter,
                 tokens = tokens,
                 onCommitText = onCommitHeader,
+                onSelectionChange = onSelectionChange,
+                onEnterKey = onEnterKey,
+                onBoundaryDelete = onBoundaryDelete,
+                absoluteCaretOffset = caretOffset,
+                canMergeBackward = canMergeBackward,
+                canMergeForward = canMergeForward,
+                selectAllRequested = selectAllRequested,
+                onSelectAllConsumed = onSelectAllConsumed,
+                onPendingFocusConsumed = onPendingFocusConsumed,
+                activeSelection = activeSelection,
                 modifier = modifier
             )
         }
+
         else -> Unit
     }
 }
 
+/**
+ * Hosts the single in-place editor for the active print element.
+ *
+ * All document intents arrive as lambdas from [PageView]; this composable only
+ * derives merge eligibility from the fragment/heading geometry and mounts the
+ * matching editor.
+ */
 @Composable
-private fun ActiveParagraphEditor(
-    positionedElement: PositionedElement,
-    paragraph: DocumentElement.Paragraph,
+internal fun PageActiveEditorHost(
+    activeElement: PositionedElement,
+    logicalTextLength: Int,
     pageScale: Float,
     unitConverter: UnitConverter,
     tokens: DocumentColorTokens,
     isDarkMode: Boolean,
-    onCommitText: (AnnotatedString) -> Unit,
-    modifier: Modifier = Modifier
+    caretOffset: Int?,
+    selectAllRequested: Boolean,
+    activeSelection: DocumentSelection?,
+    onCommitParagraph: (TextFieldValue) -> Unit,
+    onCommitHeader: (TextFieldValue) -> Unit,
+    onSelectionChange: (DocumentSelection) -> Unit,
+    onEnterKey: (Int) -> Unit,
+    onBoundaryDelete: (Boolean) -> Unit,
+    onSelectAllConsumed: () -> Unit,
+    onPendingFocusConsumed: () -> Unit
 ) {
-    val styleMapper = remember { DocumentTextStyleMapper() }
-    val textModel = remember(paragraph, pageScale, isDarkMode) {
-        styleMapper.map(
-            paragraph = paragraph,
-            baseStyle = TextStyle.Default,
-            isDarkMode = isDarkMode,
-            scale = pageScale,
-            includeListLabel = false
-        )
+    val isLastFragment = !activeElement.isFragment ||
+            activeElement.charEnd == logicalTextLength
+    val canMergeBackward = when (activeElement.element) {
+        is DocumentElement.Paragraph -> activeElement.charStart == 0
+        is DocumentElement.SectionHeader -> true
+        else -> false
     }
-
-    var textFieldValue by remember(positionedElement.elementId) {
-        mutableStateOf(
-            TextFieldValue(
-                annotatedString = textModel.text,
-                selection = TextRange(textModel.text.length)
-            )
-        )
+    val canMergeForward = when (activeElement.element) {
+        is DocumentElement.Paragraph -> isLastFragment
+        is DocumentElement.SectionHeader -> true
+        else -> false
     }
-
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(positionedElement.elementId) {
-        focusRequester.requestFocus()
-    }
-
-    val density = LocalDensity.current
-    val xOffsetPx = unitConverter.ptToPx(positionedElement.bounds.left) * pageScale
-    val yOffsetPx = unitConverter.ptToPx(positionedElement.bounds.top) * pageScale
-    val widthPx = unitConverter.ptToPx(positionedElement.bounds.width()) * pageScale
-    val heightPx = unitConverter.ptToPx(positionedElement.bounds.height()) * pageScale
-    val widthDp = with(density) { widthPx.toDp() }
-    val heightDp = with(density) { heightPx.toDp() }
-
-    Box(
-        modifier = modifier
-            .offset { IntOffset(xOffsetPx.roundToInt(), yOffsetPx.roundToInt()) }
-            .width(widthDp)
-            .heightIn(min = heightDp)
-    ) {
-        if (paragraph.listLabel != null) {
-            val labelFontSize = (12f * pageScale).sp
-            Row(modifier = Modifier.matchParentSize()) {
-                Text(
-                    text = "${paragraph.listLabel} ",
-                    style = textModel.textStyle.copy(
-                        fontSize = labelFontSize,
-                        color = Color(tokens.contentText)
-                    ),
-                    modifier = Modifier.padding(end = (4f * pageScale).dp)
-                )
-                BasicTextField(
-                    value = textFieldValue,
-                    onValueChange = { newValue ->
-                        textFieldValue = newValue
-                        onCommitText(newValue.annotatedString)
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(focusRequester),
-                    textStyle = textModel.textStyle.copy(
-                        textAlign = textModel.textAlign,
-                        color = Color(tokens.contentText),
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        lineHeightStyle = LineHeightStyle(
-                            alignment = LineHeightStyle.Alignment.Proportional,
-                            trim = LineHeightStyle.Trim.None
-                        )
-                    ),
-                    decorationBox = { innerTextField -> innerTextField() },
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
-                )
-            }
-        } else {
-            BasicTextField(
-                value = textFieldValue,
-                onValueChange = { newValue ->
-                    textFieldValue = newValue
-                    onCommitText(newValue.annotatedString)
-                },
-                modifier = Modifier
-                    .matchParentSize()
-                    .focusRequester(focusRequester),
-                textStyle = textModel.textStyle.copy(
-                    textAlign = textModel.textAlign,
-                    color = Color(tokens.contentText),
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    lineHeightStyle = LineHeightStyle(
-                        alignment = LineHeightStyle.Alignment.Proportional,
-                        trim = LineHeightStyle.Trim.None
-                    )
-                ),
-                decorationBox = { innerTextField -> innerTextField() },
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ActiveHeaderEditor(
-    positionedElement: PositionedElement,
-    header: DocumentElement.SectionHeader,
-    pageScale: Float,
-    unitConverter: UnitConverter,
-    tokens: DocumentColorTokens,
-    onCommitText: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var textFieldValue by remember(header.id) {
-        mutableStateOf(
-            TextFieldValue(
-                text = header.text,
-                selection = TextRange(header.text.length)
-            )
-        )
-    }
-
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(header.id) {
-        focusRequester.requestFocus()
-    }
-
-    val density = LocalDensity.current
-    val xOffsetPx = unitConverter.ptToPx(positionedElement.bounds.left) * pageScale
-    val yOffsetPx = unitConverter.ptToPx(positionedElement.bounds.top) * pageScale
-    val widthPx = unitConverter.ptToPx(positionedElement.bounds.width()) * pageScale
-    val heightPx = unitConverter.ptToPx(positionedElement.bounds.height()) * pageScale
-    val widthDp = with(density) { widthPx.toDp() }
-    val heightDp = with(density) { heightPx.toDp() }
-
-    val baseFontSizePt = when (header.level) {
-        1 -> 24f
-        2 -> 18f
-        else -> 14f
-    }
-    val scaledFontSize = (baseFontSizePt * pageScale).sp
-    val scaledLineHeight = (baseFontSizePt * 1.3f * pageScale).sp
-
-    Box(
-        modifier = modifier
-            .offset { IntOffset(xOffsetPx.roundToInt(), yOffsetPx.roundToInt()) }
-            .width(widthDp)
-            .heightIn(min = heightDp)
-    ) {
-        BasicTextField(
-            value = textFieldValue,
-            onValueChange = { newValue ->
-                textFieldValue = newValue
-                onCommitText(newValue.text)
-            },
-            modifier = Modifier
-                .matchParentSize()
-                .focusRequester(focusRequester),
-            textStyle = TextStyle(
-                fontSize = scaledFontSize,
-                lineHeight = scaledLineHeight,
-                fontWeight = FontWeight.Bold,
-                color = Color(tokens.contentText),
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                lineHeightStyle = LineHeightStyle(
-                    alignment = LineHeightStyle.Alignment.Proportional,
-                    trim = LineHeightStyle.Trim.None
-                )
-            ),
-            decorationBox = { innerTextField -> innerTextField() },
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
-        )
-    }
+    ActivePrintElementEditor(
+        positionedElement = activeElement,
+        pageScale = pageScale,
+        unitConverter = unitConverter,
+        tokens = tokens,
+        isDarkMode = isDarkMode,
+        onCommitParagraph = onCommitParagraph,
+        onCommitHeader = onCommitHeader,
+        onSelectionChange = onSelectionChange,
+        onEnterKey = onEnterKey,
+        onBoundaryDelete = onBoundaryDelete,
+        caretOffset = caretOffset,
+        canMergeBackward = canMergeBackward,
+        canMergeForward = canMergeForward,
+        selectAllRequested = selectAllRequested,
+        onSelectAllConsumed = onSelectAllConsumed,
+        onPendingFocusConsumed = onPendingFocusConsumed,
+        activeSelection = activeSelection
+    )
 }

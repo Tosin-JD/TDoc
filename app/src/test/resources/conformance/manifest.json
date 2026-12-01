@@ -1,0 +1,166 @@
+{
+  "license": "GPL-3.0-or-later (project test fixtures)",
+  "files": [
+    {
+      "path": "docx/docx-runs.docx",
+      "sha256": "da7406be62b19302e8061a252e1dffc805f623b6466e737770e8633be410c476",
+      "origin": "self-generated",
+      "name": "docx-runs",
+      "format": "DOCX",
+      "category": "feature"
+    },
+    {
+      "path": "docx/docx-paragraphs.docx",
+      "sha256": "005ab3acc9386361479d84c2fb332091f64d124042552b5977eb30f77b6ef872",
+      "origin": "self-generated",
+      "name": "docx-paragraphs",
+      "format": "DOCX",
+      "category": "feature"
+    },
+    {
+      "path": "docx/docx-lists.docx",
+      "sha256": "bbd98423a3bc7ab513177ef51c3181177b5084f109ba395a2fa3945951174f19",
+      "origin": "self-generated",
+      "name": "docx-lists",
+      "format": "DOCX",
+      "category": "feature"
+    },
+    {
+      "path": "docx/docx-tables.docx",
+      "sha256": "fcb3aa92edfe7a1c373bb68477a5fc9f23d796b2d23321cdaba7fbfaf354fe3d",
+      "origin": "self-generated",
+      "name": "docx-tables",
+      "format": "DOCX",
+      "category": "feature"
+    },
+    {
+      "path": "docx/docx-images.docx",
+      "sha256": "23f30c560bc4488846844e9e9e1dfab47a45b2db3c738e6f70544d2040e09b6c",
+      "origin": "self-generated",
+      "name": "docx-images",
+      "format": "DOCX",
+      "category": "feature"
+    },
+    {
+      "path": "docx/docx-sections.docx",
+      "sha256": "b59b4bd718630e67670fd7e5b5cab95e9db9b845c38ea17d137f70d206240a14",
+      "origin": "self-generated",
+      "name": "docx-sections",
+      "format": "DOCX",
+      "category": "feature"
+    },
+    {
+      "path": "docx/docx-review.docx",
+      "sha256": "99ba29437b419db50da675de59429daaff25765c1efb56298fdfe54a5035ec2d",
+      "origin": "self-generated",
+      "name": "docx-review",
+      "format": "DOCX",
+      "category": "feature"
+    },
+    {
+      "path": "docx/docx-opaque.docx",
+      "sha256": "6d911326f5c92b32ae831f6ccc4bc2b12694a8ea891b38a4d323a2efc0bb6048",
+      "origin": "self-generated",
+      "name": "docx-opaque",
+      "format": "DOCX",
+      "category": "feature"
+    },
+    {
+      "path": "docx/docx-styles.docx",
+      "sha256": "1c0928119cd748f7fcbe9b3d63e9d1572024ffa931f3aabc4b9e3ea57aa51ee7",
+      "origin": "self-generated",
+      "name": "docx-styles",
+      "format": "DOCX",
+      "category": "feature"
+    },
+    {
+      "path": "odt/odt-text_nodes.odt",
+      "sha256": "56fee8aa708b1123dd2adbbc48125228f3fa43000e40d27d0a21379ccd93d509",
+      "origin": "self-generated",
+      "name": "odt-text_nodes",
+      "format": "ODT",
+      "category": "feature"
+    },
+    {
+      "path": "odt/odt-styles.odt",
+      "sha256": "7f6ab3db1ce3ccfb3685990e1cacc81bd02f9b9859a7c8c4f3954eaf37788aab",
+      "origin": "self-generated",
+      "name": "odt-styles",
+      "format": "ODT",
+      "category": "feature"
+    },
+    {
+      "path": "odt/odt-lists.odt",
+      "sha256": "06d4b4bb6e2674353c85df89a1efa2f1ea8389f73c4fe50d2672dc16f32ea06c",
+      "origin": "self-generated",
+      "name": "odt-lists",
+      "format": "ODT",
+      "category": "feature"
+    },
+    {
+      "path": "odt/odt-tables.odt",
+      "sha256": "be062b376bdd67c6ca063a04a15c03df73c5c6a4884d614d9fd9ae025b1d60dd",
+      "origin": "self-generated",
+      "name": "odt-tables",
+      "format": "ODT",
+      "category": "feature"
+    },
+    {
+      "path": "odt/odt-frames.odt",
+      "sha256": "b4632b687e166f16cbe0b3b840a26ae597dcfabb5ee9d8c0d86e52e1ee410ea0",
+      "origin": "self-generated",
+      "name": "odt-frames",
+      "format": "ODT",
+      "category": "feature"
+    },
+    {
+      "path": "odt/odt-fields.odt",
+      "sha256": "178814cfee7743e6fb76fdb12f915383870c8fd6ccab3a53d98c45844a18c861",
+      "origin": "self-generated",
+      "name": "odt-fields",
+      "format": "ODT",
+      "category": "feature"
+    },
+    {
+      "path": "odt/odt-sections.odt",
+      "sha256": "ecc06a26a4326098e5d0d1e5e1e79c7a1b2d51bfc494566a6941f25346ef59ae",
+      "origin": "self-generated",
+      "name": "odt-sections",
+      "format": "ODT",
+      "category": "feature"
+    },
+    {
+      "path": "odt/odt-notes_review.odt",
+      "sha256": "52099570623c8f702b4c5f96974ceb2b8940de8266d13179df2965cfb020fa42",
+      "origin": "self-generated",
+      "name": "odt-notes_review",
+      "format": "ODT",
+      "category": "feature"
+    },
+    {
+      "path": "odt/odt-opaque.odt",
+      "sha256": "4a0be5672525b4496bcacbf56592b51e6608ecd6ed437381fd45a2d4419e8c17",
+      "origin": "self-generated",
+      "name": "odt-opaque",
+      "format": "ODT",
+      "category": "feature"
+    },
+    {
+      "path": "docx/docx-macro-enabled.docx",
+      "sha256": "e5a08981622db301d0a9016ccb55c4478720ec4cdc3d848cbacd11dda3a793b1",
+      "origin": "self-generated",
+      "name": "docx-macro-enabled",
+      "format": "DOCX",
+      "category": "variant"
+    },
+    {
+      "path": "docx/docx-strict-variant.docx",
+      "sha256": "8ac4df5dd538725cab6e769e752be19ea66a7fde80a63a8b98d95e0f4fb432fe",
+      "origin": "self-generated",
+      "name": "docx-strict-variant",
+      "format": "DOCX",
+      "category": "variant"
+    }
+  ],
+  "generatorVersion": "tdoc-conformance-generator/1.0"
+}

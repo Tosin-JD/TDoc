@@ -88,7 +88,16 @@ fun DocumentElement.getTypeName(): String {
         is DocumentElement.Metadata -> "Metadata"
         is DocumentElement.Drawing -> "Drawing"
         is DocumentElement.EmbeddedObject -> "Embedded Object"
+        is DocumentElement.Shape -> "Shape"
+        is DocumentElement.TextBox -> "Text Box"
+        is DocumentElement.WordArt -> "WordArt"
+        is DocumentElement.Chart -> "Chart"
+        is DocumentElement.SmartArt -> "SmartArt"
+        is DocumentElement.Icon -> "Icon"
+        is DocumentElement.Equation -> "Equation"
+        is DocumentElement.Media -> "Media"
         is DocumentElement.PageBreak -> "Page Break"
+        is DocumentElement.HorizontalRule -> "Horizontal Rule"
     }
 }
 

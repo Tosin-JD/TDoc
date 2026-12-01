@@ -21,5 +21,16 @@ sealed class LayoutResult {
         val captionLayout: StaticLayout? = null
     ) : LayoutResult()
 
+    /**
+     * Authored box for a framed object (shape, text box, chart, …) plus an
+     * optional pre-built text layout for its label/content (WF-I15–I24).
+     */
+    data class ObjectLayout(
+        val widthPt: Float,
+        val heightPt: Float,
+        val label: String? = null,
+        val labelLayout: StaticLayout? = null
+    ) : LayoutResult()
+
     object Empty : LayoutResult()
 }

@@ -1,8 +1,6 @@
 package com.tosin.docprocessor.ui.editor.renderer
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.isSpecified
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -12,14 +10,24 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.tosin.docprocessor.core.color.DocumentColorTokens
 import com.tosin.docprocessor.core.color.DocumentTextColorResolver
 import com.tosin.docprocessor.data.parser.internal.models.TextSpan
+import com.tosin.docprocessor.domain.editor.CaretStylePolicy
+import com.tosin.docprocessor.domain.editor.SpanSplicer
+import com.tosin.docprocessor.domain.editor.TextSpanPolicy
+import com.tosin.docprocessor.domain.editor.VisibleSpanOffsets
+import com.tosin.docprocessor.domain.formatting.CharacterFormat
 import com.tosin.docprocessor.domain.model.DocumentElement
-import java.util.Locale
+import com.tosin.docprocessor.domain.typography.FontFamilyResolver
+import com.tosin.docprocessor.domain.typography.FontSizePolicy
+import com.tosin.docprocessor.ui.theme.toComposeFontFamily
 
 object AnnotatedStringMappers {
+    private val fontResolver = FontFamilyResolver()
+
     fun DocumentElement.Paragraph.toAnnotatedString(): AnnotatedString = buildAnnotatedString {
         listLabel?.let {
             append(it)
@@ -53,10 +61,31 @@ object AnnotatedStringMappers {
         }
     }
 
+    /**
+     * Rebuilds the span list after an editable-field commit (TODO6).
+     *
+     * The [AnnotatedString] is treated as an input event, not a style source:
+     * its `spanStyles` are resolved/theme-baked display values and are never
+     * read back. Instead the plain-text diff between the field content and
+     * the visible projection of [originalSpans] locates the edited range;
+     * untouched spans are preserved verbatim and the inserted text inherits
+     * the caret run's document style ([CaretStylePolicy.typingSpan]) plus any
+     * pending toolbar format.
+     *
+     * @param caretOffset caret/selection end in field coordinates (including
+     *   any list-label prefix); used only to disambiguate repeated characters.
+     * @param pendingPatch/pendingClearFormatting armed collapsed-caret format.
+     * @param showHiddenText must match the visibility the field was rendered
+     *   with, so hidden runs stay aligned between field text and model spans.
+     */
     fun toTextSpans(
         annotatedString: AnnotatedString,
         originalSpans: List<TextSpan>,
-        listLabel: String? = null
+        listLabel: String? = null,
+        caretOffset: Int? = null,
+        pendingPatch: CharacterFormat? = null,
+        pendingClearFormatting: Boolean = false,
+        showHiddenText: Boolean = true
     ): List<TextSpan> {
         val labelPrefix = listLabel?.let { "$it " }
         val startOffset = if (
@@ -66,74 +95,43 @@ object AnnotatedStringMappers {
         } else {
             0
         }
-        val endOffset = annotatedString.length
-        if (startOffset == endOffset) {
-            return listOf(originalSpans.firstOrNull()?.copy(text = "") ?: TextSpan(""))
-        }
+        val newText = annotatedString.text.substring(startOffset)
+        val visibleSpans = VisibleSpanOffsets.visibleSpans(originalSpans, showHiddenText)
+        val oldText = TextSpanPolicy.text(visibleSpans)
+        if (newText == oldText) return originalSpans
 
-        val boundaries = sortedSetOf(startOffset, endOffset)
-        annotatedString.spanStyles.forEach { range ->
-            if (range.end > startOffset && range.start < endOffset) {
-                boundaries += range.start.coerceIn(startOffset, endOffset)
-                boundaries += range.end.coerceIn(startOffset, endOffset)
+        val edit = CaretStylePolicy.editRange(oldText, newText)
+            ?.let {
+                CaretStylePolicy.refineCaret(
+                    it, oldText, newText, caretOffset?.minus(startOffset)
+                )
             }
-        }
+            ?: return originalSpans
 
-        val positions = boundaries.toList()
-        val mapped = mutableListOf<TextSpan>()
-        for (index in 0 until positions.lastIndex) {
-            val start = positions[index]
-            val end = positions[index + 1]
-            if (start == end) continue
+        val insertedText = newText.substring(edit.newStart, edit.newEnd)
+        val typed = CaretStylePolicy.typingSpan(
+            spans = visibleSpans,
+            offset = edit.oldStart,
+            patch = pendingPatch,
+            clearFirst = pendingClearFormatting
+        ).copy(text = insertedText)
 
-            val fallback = originalSpanAt(originalSpans, start - startOffset)
-            val style = annotatedString.spanStyles
-                .filter { it.start <= start && it.end >= end }
-                .map { it.item }
-            val span = fallback.copy(
-                text = annotatedString.text.substring(start, end),
-                isBold = style.mapNotNull { it.fontWeight }.lastOrNull()
-                    ?.let { it.weight >= FontWeight.SemiBold.weight }
-                    ?: fallback.isBold,
-                isItalic = style.mapNotNull { it.fontStyle }.lastOrNull()
-                    ?.let { it == FontStyle.Italic }
-                    ?: fallback.isItalic,
-                isUnderline = style.mapNotNull { it.textDecoration }.lastOrNull()
-                    ?.let { it.contains(TextDecoration.Underline) }
-                    ?: fallback.isUnderline,
-                isStrikethrough = style.mapNotNull { it.textDecoration }.lastOrNull()
-                    ?.let { it.contains(TextDecoration.LineThrough) }
-                    ?: fallback.isStrikethrough,
-                isSuperscript = style.mapNotNull { it.baselineShift }.lastOrNull()
-                    ?.let { it == BaselineShift.Superscript }
-                    ?: fallback.isSuperscript,
-                isSubscript = style.mapNotNull { it.baselineShift }.lastOrNull()
-                    ?.let { it == BaselineShift.Subscript }
-                    ?: fallback.isSubscript,
-                fontSize = style.mapNotNull { it.fontSize }.lastOrNull()
-                    ?.takeIf { it != TextUnit.Unspecified }
-                    ?.value
-                    ?: fallback.fontSize,
-                fontFamily = style.mapNotNull { it.fontFamily?.toString() }.lastOrNull()
-                    ?: fallback.fontFamily,
-                color = style.mapNotNull { it.color }.lastOrNull()
-                    ?.takeIf { it.isSpecified }
-                    ?.toArgb()
-                    ?.let { String.format(Locale.ROOT, "%06X", it and 0xFFFFFF) }
-                    ?: fallback.color,
-                highlightColor = style.mapNotNull { it.background }.lastOrNull()
-                    ?.takeIf { it.isSpecified }
-                    ?.toArgb()
-                    ?.let { String.format(Locale.ROOT, "%06X", it and 0xFFFFFF) }
-                    ?: fallback.highlightColor
+        val offsets = VisibleSpanOffsets.offsetMap(originalSpans, showHiddenText)
+        val removed = if (edit.oldStart == edit.oldEnd) {
+            originalSpans
+        } else {
+            TextSpanPolicy.removeRange(
+                originalSpans,
+                offsets.startBoundary(edit.oldStart),
+                offsets.endBoundaryBefore(edit.oldEnd)
             )
-            if (mapped.lastOrNull()?.sameStyle(span) == true) {
-                mapped[mapped.lastIndex] = mapped.last().copy(text = mapped.last().text + span.text)
-            } else {
-                mapped += span
-            }
         }
-        return mapped
+        if (insertedText.isEmpty()) return removed
+        return SpanSplicer.splice(
+            removed,
+            offsets.endBoundaryBefore(edit.oldStart),
+            listOf(typed)
+        )
     }
 
     fun splitSpans(
@@ -163,18 +161,6 @@ object AnnotatedStringMappers {
         return Pair(spans1, spans2)
     }
 
-    private fun originalSpanAt(spans: List<TextSpan>, index: Int): TextSpan {
-        var current = 0
-        spans.forEach { span ->
-            val end = current + span.text.length
-            if (index < end) return span
-            current = end
-        }
-        return spans.lastOrNull() ?: TextSpan("")
-    }
-
-    private fun TextSpan.sameStyle(other: TextSpan): Boolean = copy(text = "") == other.copy(text = "")
-
     private fun TextSpan.toComposeStyle(): SpanStyle =
         toComposeStyle(DocumentColorTokens.Light, isDarkMode = false)
 
@@ -186,29 +172,58 @@ object AnnotatedStringMappers {
         val highlightArgb = highlightColor?.let {
             DocumentTextColorResolver.resolveHighlightColor(it, tokens, isDarkMode, backgroundArgb)
         }
-        val effectiveBackground = highlightArgb ?: backgroundArgb
+        val shadingArgb = shading?.fill?.let {
+            DocumentTextColorResolver.resolveBackgroundColor(it, tokens, isDarkMode, backgroundArgb)
+        }
+        val runBackground = highlightArgb ?: shadingArgb
+        val effectiveBackground = runBackground ?: backgroundArgb
         val resolvedColor = if (hyperlink != null && color == null) {
             tokens.linkColor
         } else {
             DocumentTextColorResolver.resolveTextColor(color, tokens, isDarkMode, effectiveBackground)
         }
+        // WF-C30: pending revisions render Word-style — insertions underlined,
+        // deletions struck through — on top of the authored run decoration.
+        val revisionDecoration = when (revision?.kind) {
+            com.tosin.docprocessor.data.parser.internal.models.TextRevision.Kind.INSERTION ->
+                TextDecoration.Underline
+
+            com.tosin.docprocessor.data.parser.internal.models.TextRevision.Kind.DELETION,
+            com.tosin.docprocessor.data.parser.internal.models.TextRevision.Kind.MOVE_FROM ->
+                TextDecoration.LineThrough
+
+            null -> null
+            else -> null
+        }
+        val decorations = listOfNotNull(
+            TextDecoration.Underline.takeIf { isUnderline || hyperlink != null || revisionDecoration == TextDecoration.Underline },
+            TextDecoration.LineThrough.takeIf { isStrikethrough || revisionDecoration == TextDecoration.LineThrough }
+        )
         return SpanStyle(
             color = Color(resolvedColor),
             fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
             fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
-            fontSize = fontSize?.sp ?: TextUnit.Unspecified,
+            fontFamily = fontResolver.resolve(
+                fontFamily ?: fontHAnsi ?: fontEastAsia ?: fontComplexScript
+            ).toComposeFontFamily(),
+            fontSize = fontSize?.let { FontSizePolicy.toComposeSpValue(it).sp } ?: TextUnit.Unspecified,
             textDecoration = when {
-                isUnderline && isStrikethrough -> TextDecoration.combine(
-                    listOf(TextDecoration.Underline, TextDecoration.LineThrough)
-                )
-                isUnderline || hyperlink != null -> TextDecoration.Underline
-                isStrikethrough -> TextDecoration.LineThrough
-                else -> null
+                decorations.isEmpty() -> null
+                decorations.size == 1 -> decorations.single()
+                else -> TextDecoration.combine(decorations)
             },
-            background = highlightArgb?.let { Color(it) } ?: Color.Unspecified,
+            background = runBackground?.let { Color(it) } ?: Color.Unspecified,
+            letterSpacing = com.tosin.docprocessor.domain.typography.LetterSpacingPolicy
+                .emFromTwips(characterSpacing, fontSize ?: 0f)
+                ?.let { it.em }
+                ?: TextUnit.Unspecified,
             baselineShift = when {
                 isSuperscript -> BaselineShift.Superscript
                 isSubscript -> BaselineShift.Subscript
+                positionPoints != null -> BaselineShift(
+                    -(positionPoints!! / (fontSize ?: 11f)).toFloat()
+                )
+
                 else -> null
             }
         )

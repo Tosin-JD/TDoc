@@ -5,7 +5,7 @@
 ### P0-1: Native TextMeasurer using Paint
 - **Status**: Implemented
 - **Changes**: Added TypefaceResolver, TextPaintCache, NativeTextMeasurer; extended TextMeasurer with measureWidth and caching
-- **Expected**: 10x faster measurement vs Compose TextMeasurer
+- **Expected**: Faster text measurement vs Compose TextMeasurer; **not yet measured** (no reproducible benchmark results exist in this repository)
 - **Acceptance**: Infrastructure ready
 
 ### P0-2: Single editable overlay
@@ -47,6 +47,44 @@
 ## Phase P0 Summary
 - **Files added**: TypefaceResolver.kt, TextPaintCache.kt, NativeTextMeasurer.kt, EditableTextOverlay.kt, PageScaler.kt
 - **Files modified**: TextMeasurer.kt, PageModel.kt, PageView.kt, PrintLayout.kt
-- **Tests added**: None yet
-- **Build**: Not run in this environment
+- **Tests added**: None for the P0 changes; benchmark harness now lives in `:benchmark` (see below)
+- **Build**: Main app compilation was not re-verified in this environment; the new `:benchmark` module compiles and its JVM tests pass
 - **Next**: Phase P1
+
+## Benchmarks (WF-U15 / WF-U16)
+
+The `:benchmark` module was added with stable `androidx.benchmark:benchmark-macro-junit4`
+and a self-contained deterministic fixture generator. Methodology, boundaries,
+device setup, and the wake-lock/thermal audit checklist are in
+[docs/profiling.md](docs/profiling.md).
+
+### Commands
+
+```bash
+# Build / host-side checks (no device needed)
+./gradlew :benchmark:assembleDebug :benchmark:testReleaseUnitTest
+
+# Device runs (require a signed release build of :app installed)
+./gradlew :benchmark:connectedReleaseAndroidTest
+```
+
+### Results template — NOT YET MEASURED
+
+| Scenario | Device / OS / API | Fixture | Median | p95 | Startup / frames | Battery Δ | Max thermal | Notes |
+|---|---|---|---|---|---|---|---|---|
+| cold open | — | medium-500 | — | — | — | — | — | pending device |
+| warm open | — | large_document-10000 | — | — | — | — | — | pending device |
+| scroll frames | — | large_document-10000 | — | — | — | — | — | pending device |
+| edit (1,000 paragraphs) | — | large-1000 | — | — | harness-only | — | — | pending device |
+| save/re-open ODT & DOCX | — | medium-500 / large_document-10000 | — | — | harness-only | — | — | pending device |
+| idle control | — | — | — | — | — | — | — | pending device |
+
+All prior "expected" performance figures in this file are design expectations,
+not measurements. No speedup, battery delta, or thermal value is claimed here.
+
+### Regression review trigger (manual, not a CI gate)
+
+- Investigate a >15% median regression for the same scenario on the same
+  device/build; review qualitative thermal and wake-lock findings from
+  `docs/profiling.md` at release time.
+- Emulator numbers, if any, must be marked non-representative.

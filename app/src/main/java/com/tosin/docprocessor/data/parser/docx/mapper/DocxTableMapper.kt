@@ -11,6 +11,7 @@ import com.tosin.docprocessor.domain.document.model.Units
 import com.tosin.docprocessor.domain.document.model.style.CellBorders
 import com.tosin.docprocessor.domain.document.model.style.CellStyle
 import com.tosin.docprocessor.domain.document.model.style.Shading
+import com.tosin.docprocessor.domain.document.model.style.TableLookFlags
 import com.tosin.docprocessor.domain.document.model.style.TableStyle
 import com.tosin.docprocessor.domain.document.model.style.VerticalCellAlign
 import com.tosin.docprocessor.domain.document.model.style.VerticalMerge
@@ -24,38 +25,38 @@ class DocxTableMapper(
 
     fun parseTable(table: Element): BlockNode.Table {
         val tblPr = table.wFirst("tblPr")
+        DocxChangeMarkers.warnUnhandled(tblPr, context.diagnostics, "w:tblPr")
         val styleId = tblPr?.wFirst("tblStyle")?.wAttr("val")
         val tblBorders = tblPr?.wFirst("tblBorders")
         val localBorders = DocxBorderProperties.parseCellBorders(tblBorders)
         val localInsideBorders = DocxBorderProperties.parseInsideBorders(tblBorders)
         val resolved = if (styleId != null) {
             context.styles.tableStyle(styleId)
-        } else if (!localBorders.hasAny() && localInsideBorders == null) {
-            context.styles.tableStyle("TableGrid")
         } else {
             context.styles.tableStyle(null)
         }
         val localMargins = DocxBorderProperties.parseCellMargins(tblPr?.wFirst("tblCellMar"))
+        val tblW = authoredWidth(tblPr?.wFirst("tblW"))
         val style = resolved.copy(
             styleId = styleId ?: resolved.styleId,
             alignment = DocxParagraphProperties.alignment(tblPr?.wFirst("jc")?.wAttr("val"))
                 ?: resolved.alignment,
-            widthPoints = Units.twipsToPoints(tblPr?.wFirst("tblW")?.wAttr("w")?.toIntOrNull())
-                ?: resolved.widthPoints,
+            widthPoints = tblW?.points ?: resolved.widthPoints,
+            widthType = tblW?.type ?: resolved.widthType,
+            widthPercent = tblW?.percent ?: resolved.widthPercent,
             // Direct formatting wins per side; unspecified sides keep the
             // inherited table-style value (including explicit `nil` markers).
             borders = resolved.borders.overlay(localBorders),
             insideBorders = localInsideBorders ?: resolved.insideBorders,
             cellMargins = mergeNullable(resolved.cellMargins, localMargins),
             shading = tblPr?.wFirst("shd")?.let {
-                Shading(
-                    fill = it.wAttr("fill")?.takeUnless { v -> v.equals("auto", true) },
-                    color = it.wAttr("color")?.takeUnless { v -> v.equals("auto", true) }
-                )
+                com.tosin.docprocessor.data.parser.docx.resolve.shadingOf(it)
+                    ?.let(context.theme::resolveShading)
             } ?: resolved.shading,
             layout = tblPr?.wFirst("tblLayout")?.wAttr("type") ?: resolved.layout,
             caption = tblPr?.wFirst("tblCaption")?.wAttr("val") ?: resolved.caption,
-            description = tblPr?.wFirst("tblDescription")?.wAttr("val") ?: resolved.description
+            description = tblPr?.wFirst("tblDescription")?.wAttr("val") ?: resolved.description,
+            look = parseTableLook(tblPr?.wFirst("tblLook"))
         )
         val gridColumns = table.w("tblGrid").firstOrNull()
             ?.w("gridCol")
@@ -71,6 +72,33 @@ class DocxTableMapper(
         )
     }
 
+    /**
+     * Interprets `w:tblW`/`w:tcW` (ECMA-376 §17.4.63/§17.4.66): `w:w` units
+     * depend on `w:type` — `dxa` twips, `pct` fiftieths of a percent,
+     * `auto`/`nil` carry no width. A missing `w:type` is treated as `dxa`
+     * to preserve behaviour for generators that omit it.
+     */
+    private data class AuthoredWidth(
+        val points: Double?,
+        val type: String?,
+        val percent: Double?
+    )
+
+    private fun authoredWidth(element: Element?): AuthoredWidth? {
+        element ?: return null
+        val type = element.wAttr("type")?.lowercase()
+        val raw = element.wAttr("w")?.toIntOrNull()
+        return when (type) {
+            "pct" -> AuthoredWidth(null, "pct", raw?.let { it / 50.0 })
+            "auto", "nil" -> AuthoredWidth(null, type, null)
+            else -> AuthoredWidth(
+                points = raw?.let { Units.twipsToPoints(it) },
+                type = type ?: "dxa",
+                percent = null
+            )
+        }
+    }
+
     /** Per-side merge for nullable [CellBorders] (cell margins). */
     private fun mergeNullable(base: CellBorders?, over: CellBorders?): CellBorders? = when {
         over == null -> base
@@ -80,13 +108,26 @@ class DocxTableMapper(
 
     private fun parseRow(row: Element): BlockNode.TableRow {
         val trPr = row.wFirst("trPr")
+        DocxChangeMarkers.warnUnhandled(trPr, context.diagnostics, "w:trPr")
         val isHeader = trPr?.wFirst("tblHeader") != null
-        val height = Units.twipsToPoints(trPr?.wFirst("trHeight")?.wAttr("val")?.toIntOrNull())
+        val trHeight = trPr?.wFirst("trHeight")
+        val height = Units.twipsToPoints(trHeight?.wAttr("val")?.toIntOrNull())
+        // Canonical OOXML spelling is camelCase (`atLeast`); normalise
+        // defensively so downstream `equals("atLeast")` checks stay simple.
+        val heightRule = when (trHeight?.wAttr("hRule")?.lowercase()) {
+            "auto" -> "auto"
+            "exact" -> "exact"
+            "atleast" -> "atLeast"
+            else -> trHeight?.wAttr("hRule")
+        }
+        val cantSplit = trPr?.wFirst("cantSplit") != null
         val cells = collapseHorizontalMerge(row.w("tc").map { parseCellWithMerge(it) })
         return BlockNode.TableRow(
             cells = cells,
             isHeader = isHeader,
             heightPoints = height,
+            heightRule = heightRule,
+            cantSplit = cantSplit,
             anchor = SourceAnchor(context.part, "w:tr")
         )
     }
@@ -110,6 +151,7 @@ class DocxTableMapper(
                     anchorIndex = output.lastIndex
                     spanned = 0
                 }
+
                 "continue", "cont" -> {
                     if (anchorIndex >= 0) spanned++
                     else {
@@ -119,6 +161,7 @@ class DocxTableMapper(
                         output += entry.cell
                     }
                 }
+
                 else -> {
                     flushHorizontalSpan(output, anchorIndex, spanned)
                     output += entry.cell
@@ -142,12 +185,16 @@ class DocxTableMapper(
 
     private fun parseCellWithMerge(cell: Element): CellWithMerge {
         val tcPr = cell.wFirst("tcPr")
-        val hMerge = tcPr?.wFirst("hMerge")?.wAttr("val") ?: if (tcPr?.wFirst("hMerge") != null) "restart" else null
+        // ECMA-376: `w:hMerge` without `w:val` continues the previous merge;
+        // only an explicit `w:val` of "restart" opens a new horizontal span.
+        val hMerge = tcPr?.wFirst("hMerge")?.wAttr("val")
+            ?: if (tcPr?.wFirst("hMerge") != null) "continue" else null
         return CellWithMerge(parseCell(cell), hMerge)
     }
 
     private fun parseCell(cell: Element): BlockNode.TableCell {
         val tcPr = cell.wFirst("tcPr")
+        DocxChangeMarkers.warnUnhandled(tcPr, context.diagnostics, "w:tcPr")
         val gridSpan = tcPr?.wFirst("gridSpan")?.wAttr("val")?.toIntOrNull() ?: 1
         val vMerge = when (val element = tcPr?.wFirst("vMerge")) {
             null -> VerticalMerge.NONE
@@ -155,19 +202,18 @@ class DocxTableMapper(
                 VerticalMerge.CONTINUE
             } else VerticalMerge.RESTART
         }
-        val tcW = tcPr?.wFirst("tcW")
-        val width = tcW?.wAttr("w")?.toIntOrNull()?.let { Units.twipsToPoints(it) }
+        val tcW = authoredWidth(tcPr?.wFirst("tcW"))
         val style = CellStyle(
-            widthPoints = width,
+            widthPoints = tcW?.points,
+            widthType = tcW?.type,
+            widthPercent = tcW?.percent,
             gridSpan = gridSpan,
             verticalMerge = vMerge,
             borders = DocxBorderProperties.parseCellBorders(tcPr?.wFirst("tcBorders")),
             margins = DocxBorderProperties.parseCellMargins(tcPr?.wFirst("tcMar")),
             shading = tcPr?.wFirst("shd")?.let {
-                Shading(
-                    fill = it.wAttr("fill")?.takeUnless { v -> v.equals("auto", true) },
-                    color = it.wAttr("color")?.takeUnless { v -> v.equals("auto", true) }
-                )
+                com.tosin.docprocessor.data.parser.docx.resolve.shadingOf(it)
+                    ?.let(context.theme::resolveShading)
             },
             verticalAlign = when (tcPr?.wFirst("vAlign")?.wAttr("val")?.lowercase()) {
                 "top" -> VerticalCellAlign.TOP
@@ -184,4 +230,25 @@ class DocxTableMapper(
         )
     }
 
+    companion object {
+        internal fun parseTableLook(tblLook: Element?): TableLookFlags {
+            if (tblLook == null) return TableLookFlags.Default
+            val mask = tblLook.wAttr("val")?.toIntOrNull(16) ?: 0
+            fun flag(attr: String, bit: Int, default: Boolean): Boolean {
+                return when (tblLook.wAttr(attr)) {
+                    "1", "true", "on" -> true
+                    "0", "false", "off" -> false
+                    else -> if (mask != 0) (mask and bit) != 0 else default
+                }
+            }
+            return TableLookFlags(
+                firstRow = flag("firstRow", 0x0020, true),
+                lastRow = flag("lastRow", 0x0040, false),
+                firstColumn = flag("firstColumn", 0x0080, true),
+                lastColumn = flag("lastColumn", 0x0100, false),
+                noHorizontalBanding = flag("noHBand", 0x0200, false),
+                noVerticalBanding = flag("noVBand", 0x0400, true)
+            )
+        }
+    }
 }

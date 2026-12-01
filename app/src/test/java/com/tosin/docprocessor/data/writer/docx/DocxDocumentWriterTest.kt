@@ -31,15 +31,19 @@ class DocxDocumentWriterTest {
         assertFalse(output.closed)
 
         val entries = unzip(output.toByteArray())
-        assertTrue(entries.keys.containsAll(setOf(
-            "[Content_Types].xml",
-            "_rels/.rels",
-            "word/document.xml",
-            "word/styles.xml",
-            "word/_rels/document.xml.rels",
-            "word/numbering.xml",
-            "word/media/image1.png"
-        )))
+        assertTrue(
+            entries.keys.containsAll(
+                setOf(
+                    "[Content_Types].xml",
+                    "_rels/.rels",
+                    "word/document.xml",
+                    "word/styles.xml",
+                    "word/_rels/document.xml.rels",
+                    "word/numbering.xml",
+                    "word/media/image1.png"
+                )
+            )
+        )
         entries.filterKeys { it.endsWith(".xml") || it.endsWith(".rels") }.forEach { (_, bytes) ->
             parseXml(bytes)
         }
@@ -74,18 +78,118 @@ class DocxDocumentWriterTest {
         assertTrue(roundTripped.document.blocks.isNotEmpty())
     }
 
+    @Test
+    fun writesSectionBreaksAsSectPr() = runBlocking {
+        val output = ByteArrayOutputStream()
+        val first = com.tosin.docprocessor.domain.document.model.style.SectionStyle(
+            index = 0,
+            page = com.tosin.docprocessor.domain.document.model.style.PageStyle(
+                widthPoints = 595.0,
+                heightPoints = 842.0
+            )
+        )
+        val second = com.tosin.docprocessor.domain.document.model.style.SectionStyle(
+            index = 1,
+            type = "continuous",
+            page = com.tosin.docprocessor.domain.document.model.style.PageStyle(
+                columns = 2,
+                columnSpacingPoints = 36.0
+            )
+        )
+        DocxDocumentWriter().write(
+            ParsedDocument(
+                blocks = listOf(
+                    BlockNode.Paragraph(listOf(InlineNode.Text("one"))),
+                    BlockNode.SectionBreak(second),
+                    BlockNode.Paragraph(listOf(InlineNode.Text("two")))
+                ),
+                sections = listOf(first, second)
+            ),
+            output
+        )
+
+        val entries = unzip(output.toByteArray())
+        val xml = entries.getValue("word/document.xml").toString(Charsets.UTF_8)
+        // One sectPr on the SectionBreak paragraph plus the final body sectPr.
+        assertEquals(2, Regex("<w:sectPr[ >]").findAll(xml).count())
+        assertTrue(xml.contains("w:type w:val=\"continuous\""))
+        assertTrue(xml.contains("<w:cols w:num=\"2\""))
+        val document = parseXml(entries.getValue("word/document.xml"))
+        assertNotNull(document.documentElement)
+    }
+
+    @Test
+    fun writesColumnBreakAsNativeBr() = runBlocking {
+        val output = ByteArrayOutputStream()
+        DocxDocumentWriter().write(
+            ParsedDocument(
+                blocks = listOf(
+                    BlockNode.Paragraph(
+                        listOf(
+                            InlineNode.Text("before"),
+                            InlineNode.Break(com.tosin.docprocessor.domain.document.model.BreakKind.COLUMN),
+                            InlineNode.Text("after")
+                        )
+                    )
+                )
+            ),
+            output
+        )
+
+        val entries = unzip(output.toByteArray())
+        val xml = entries.getValue("word/document.xml").toString(Charsets.UTF_8)
+        assertTrue(xml.contains("<w:br w:type=\"column\"/>"))
+    }
+
+    @Test
+    fun writesHorizontalRuleAsParagraphBorder() = runBlocking {
+        val output = ByteArrayOutputStream()
+        DocxDocumentWriter().write(
+            ParsedDocument(
+                blocks = listOf(
+                    BlockNode.Paragraph(listOf(InlineNode.Text("one"))),
+                    BlockNode.HorizontalRule(
+                        com.tosin.docprocessor.domain.document.model.style.HorizontalRuleStyle(
+                            thicknessPoints = 1.5,
+                            color = "#336699"
+                        )
+                    ),
+                    BlockNode.Paragraph(listOf(InlineNode.Text("two")))
+                )
+            ),
+            output
+        )
+
+        val entries = unzip(output.toByteArray())
+        val xml = entries.getValue("word/document.xml").toString(Charsets.UTF_8)
+        assertTrue(xml.contains("<w:pBdr>"))
+        assertTrue(xml.contains("<w:bottom w:val=\"single\" w:sz=\"12\""))
+        assertTrue(xml.contains("w:color=\"336699\""))
+    }
+
     private fun sampleDocument() = ParsedDocument(
         blocks = listOf(
             BlockNode.Heading(listOf(InlineNode.Text("Heading")), level = 1),
-            BlockNode.Paragraph(listOf(InlineNode.Text("  A <tag> & emoji \uD83D\uDE03\u0001", TextStyle(bold = true)))),
+            BlockNode.Paragraph(
+                listOf(
+                    InlineNode.Text(
+                        "  A <tag> & emoji \uD83D\uDE03\u0001",
+                        TextStyle(bold = true)
+                    )
+                )
+            ),
             BlockNode.ListBlock(
                 kind = ListKind.ORDERED,
                 style = ListStyle(kind = ListKind.ORDERED),
                 items = listOf(BlockNode.ListItem(listOf(BlockNode.Paragraph(listOf(InlineNode.Text("item"))))))
             ),
-            BlockNode.Table(rows = listOf(BlockNode.TableRow(
-                cells = listOf(BlockNode.TableCell(listOf(BlockNode.Paragraph(listOf(InlineNode.Text("cell"))))))
-            ))),
+            BlockNode.Table(
+                rows = listOf(
+                    BlockNode.TableRow(
+                        cells = listOf(BlockNode.TableCell(listOf(BlockNode.Paragraph(listOf(InlineNode.Text("cell"))))))
+                    )
+                )
+            ),
             BlockNode.Figure(resourceId = "media/photo.png", altText = "photo")
         ),
         resources = mapOf(

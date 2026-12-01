@@ -1,5 +1,6 @@
 package com.tosin.docprocessor.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -48,7 +49,11 @@ class SettingsViewModel @Inject constructor(private val themeRepository: ThemeRe
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(
+    onBack: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {},
+    viewModel: SettingsViewModel = hiltViewModel()
+) {
     val mode by viewModel.themeMode.collectAsState()
     Scaffold(topBar = { TopAppBar(title = { Text("Settings") }, navigationIcon = {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
@@ -60,6 +65,13 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                     RadioButton(selected = mode == option, onClick = { viewModel.setTheme(option) })
                 }, modifier = Modifier.padding(horizontal = 8.dp))
             }
+            ListItem(
+                headlineContent = { Text("Diagnostics") },
+                supportingContent = { Text("View and share locally stored crash reports") },
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .clickable(onClick = onOpenDiagnostics)
+            )
         }
     }
 }

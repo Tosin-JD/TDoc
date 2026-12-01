@@ -33,16 +33,30 @@ class TextFlowResolver {
         spacing: ParagraphSpacing,
         baseFontSizePt: Float,
         maxFontSizePt: Float
+    ): Float = effectiveLineHeightPt(resolveLineHeight(spacing), baseFontSizePt, maxFontSizePt)
+
+    /**
+     * Applies the render-time anti-clipping floor to an already-resolved height.
+     *
+     * Kept separate from [resolveLineHeight] so document inspection can still see
+     * the authored multiplier/point value while every render path converges on
+     * the same safe target height.
+     */
+    fun effectiveLineHeightPt(
+        resolved: ResolvedLineHeight,
+        baseFontSizePt: Float,
+        maxFontSizePt: Float
     ): Float {
-        val resolved = when (val height = resolveLineHeight(spacing)) {
+        val requested = when (resolved) {
             is ResolvedLineHeight.Multiplier ->
-                sizeNaturalPt(maxFontSizePt) * height.multiplier
-            is ResolvedLineHeight.Exact -> height.points
+                sizeNaturalPt(maxFontSizePt) * resolved.multiplier
+
+            is ResolvedLineHeight.Exact -> resolved.points
             ResolvedLineHeight.Unspecified ->
                 maxOf(sizeNaturalPt(baseFontSizePt), sizeNaturalPt(maxFontSizePt)) * DEFAULT_MULTIPLIER
         }
         val clippingFloor = maxOf(maxFontSizePt, baseFontSizePt) * MIN_LINE_RATIO
-        return maxOf(resolved, clippingFloor)
+        return maxOf(requested, clippingFloor)
     }
 
     /** Approximate natural line height of a font at [sizePt] (1.2 × size). */
@@ -55,6 +69,6 @@ class TextFlowResolver {
         const val MAX_MULTIPLIER = 4f
         const val DEFAULT_MULTIPLIER = 1.2f
         const val NATURAL_RATIO = 1.2f
-        const val MIN_LINE_RATIO = 1.25f
+        const val MIN_LINE_RATIO = 1.4f
     }
 }

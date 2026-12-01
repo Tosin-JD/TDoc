@@ -23,4 +23,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "T Doc"
-include(":app")
+include(":app", ":benchmark")

@@ -58,5 +58,32 @@ class OpcPackage private constructor(
             }
             return OpcPackage(entries, contentTypes, rootRelationships)
         }
+
+        /**
+         * E-03: Lazy-loads OPC parts on demand from a backing [loader] (e.g. a
+         * [java.util.zip.ZipFile]) instead of eagerly holding all raw
+         * [ByteArray] entries in memory simultaneously.
+         */
+        fun parseLazy(
+            entryNames: Set<String>,
+            loader: (String) -> ByteArray?,
+            diagnostics: DiagnosticsCollector
+        ): OpcPackage {
+            val lazyMap = object : AbstractMap<String, ByteArray>() {
+                private val cache = mutableMapOf<String, ByteArray>()
+                override val entries: Set<Map.Entry<String, ByteArray>>
+                    get() = entryNames.mapNotNull { name ->
+                        get(name)?.let { java.util.AbstractMap.SimpleImmutableEntry(name, it) }
+                    }.toSet()
+
+                override fun containsKey(key: String): Boolean = key in entryNames
+
+                override fun get(key: String): ByteArray? {
+                    if (key !in entryNames) return null
+                    return cache[key] ?: loader(key)?.also { cache[key] = it }
+                }
+            }
+            return parse(lazyMap, diagnostics)
+        }
     }
 }

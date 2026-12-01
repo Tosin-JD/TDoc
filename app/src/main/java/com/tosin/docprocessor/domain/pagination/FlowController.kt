@@ -45,9 +45,18 @@ class FlowController(
     fun shouldKeepWithNext(element: DocumentElement): Boolean {
         return when (element) {
             is DocumentElement.SectionHeader -> true
+            is DocumentElement.Paragraph -> element.style.keepWithNext
             else -> false
         }
     }
+
+    /** Paragraph-level keep-lines-together flag (WF-E6). */
+    fun shouldKeepLinesTogether(element: DocumentElement): Boolean =
+        (element as? DocumentElement.Paragraph)?.style?.keepLinesTogether == true
+
+    /** Paragraph-level page-break-before flag (WF-E6). */
+    fun shouldPageBreakBefore(element: DocumentElement): Boolean =
+        (element as? DocumentElement.Paragraph)?.style?.pageBreakBefore == true
 
     /**
      * Check if an element should never be split across pages.
@@ -56,6 +65,18 @@ class FlowController(
         return when (element) {
             is DocumentElement.Image -> true
             is DocumentElement.PageBreak -> true
+            // Framed objects (shapes, charts, text boxes, …) are atomic.
+            is DocumentElement.Shape,
+            is DocumentElement.TextBox,
+            is DocumentElement.WordArt,
+            is DocumentElement.Chart,
+            is DocumentElement.SmartArt,
+            is DocumentElement.Icon,
+            is DocumentElement.Equation,
+            is DocumentElement.Media,
+            is DocumentElement.EmbeddedObject -> true
+
+            is DocumentElement.Paragraph -> shouldKeepLinesTogether(element)
             else -> false
         }
     }
@@ -64,7 +85,7 @@ class FlowController(
      * Check if an element is a forced page break.
      */
     fun isPageBreak(element: DocumentElement): Boolean {
-        return element is DocumentElement.PageBreak
+        return element is DocumentElement.PageBreak && element.kind == com.tosin.docprocessor.domain.model.DocumentBreakType.PAGE
     }
 
     /**
@@ -104,9 +125,14 @@ class FlowController(
      * @param lastFittingLine The line that fits if we ignore Widow/Orphan rules
      * @return The adjusted line number to use for splitting
      */
-    fun adjustSplitPointForRules(totalLines: Int, lastFittingLine: Int): Int {
+    fun adjustSplitPointForRules(
+        totalLines: Int,
+        lastFittingLine: Int,
+        widowControl: Boolean = true
+    ): Int {
+        if (!widowControl) return lastFittingLine
         val remainingLines = totalLines - (lastFittingLine + 1)
-        
+
         // If remaining lines are too few, move more lines to next page
         if (remainingLines < rules.minLinesAfter && remainingLines > 0) {
             // Move lines back to avoid Orphans
@@ -127,7 +153,7 @@ class FlowController(
      */
     fun shouldPageBreakBefore(element: DocumentElement, previousElement: DocumentElement?): Boolean {
         if (!rules.respectPageBreaks) return false
-        
+
         return previousElement?.let { isPageBreak(it) } ?: false
     }
 
@@ -136,7 +162,7 @@ class FlowController(
      */
     fun shouldPageBreakAfter(element: DocumentElement): Boolean {
         if (!rules.respectPageBreaks) return false
-        
+
         return isPageBreak(element)
     }
 
@@ -146,14 +172,14 @@ class FlowController(
      */
     fun isValidPageStart(pageElements: List<PositionedElement>): Boolean {
         if (pageElements.isEmpty()) return true
-        
+
         val firstElement = pageElements.firstOrNull()?.element ?: return true
-        
+
         // Page shouldn't start with a heading that has no following content
         if (shouldKeepWithNext(firstElement) && pageElements.size == 1) {
             return false
         }
-        
+
         return true
     }
 

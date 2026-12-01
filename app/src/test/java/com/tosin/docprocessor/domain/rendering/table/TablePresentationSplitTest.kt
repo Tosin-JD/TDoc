@@ -52,7 +52,7 @@ class TablePresentationSplitTest {
         val presentation = TablePresentationResolver.resolve(threeRowTable())
         assertEquals(3, presentation.rows.size)
 
-        val (first, remaining) = presentation.splitForContinuation(rowsThatFit = 2, repeatHeader = true)
+        val (first, remaining) = presentation.splitForContinuation(rowsThatFit = 2, repeatHeaderRows = 1)
 
         assertEquals(2, first.rows.size)
         assertNull(first.rows[0].cells[0].shading?.fill)
@@ -72,7 +72,7 @@ class TablePresentationSplitTest {
     fun `continuation without header keeps plain row alignment`() {
         val presentation = TablePresentationResolver.resolve(threeRowTable())
 
-        val (first, remaining) = presentation.splitForContinuation(rowsThatFit = 2, repeatHeader = false)
+        val (first, remaining) = presentation.splitForContinuation(rowsThatFit = 2, repeatHeaderRows = 0)
 
         assertEquals(2, first.rows.size)
         assertEquals(1, remaining.rows.size)
@@ -82,7 +82,7 @@ class TablePresentationSplitTest {
     @Test
     fun `first fragment keeps resolved row borders after split`() {
         val presentation = TablePresentationResolver.resolve(threeRowTable())
-        val (first, _) = presentation.splitForContinuation(rowsThatFit = 1, repeatHeader = true)
+        val (first, _) = presentation.splitForContinuation(rowsThatFit = 1, repeatHeaderRows = 1)
 
         // Row 0 is the header; its bottom edge resolves through insideBorders.
         val headerBottom = first.rows[0].cells[0].borders.bottom

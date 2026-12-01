@@ -72,7 +72,7 @@ class DefaultZipExtractor(
 }
 
 data class ZipLimits(
-    val maxEntries: Int = 4_096,
-    val maxEntryBytes: Long = 32L * 1024 * 1024,
-    val maxTotalBytes: Long = 128L * 1024 * 1024
+    val maxEntries: Int = OfficePackageLimits.MAX_ENTRIES,
+    val maxEntryBytes: Long = OfficePackageLimits.MAX_ENTRY_BYTES,
+    val maxTotalBytes: Long = OfficePackageLimits.MAX_TOTAL_BYTES
 )

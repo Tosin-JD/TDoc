@@ -2,17 +2,11 @@ package com.tosin.docprocessor.domain.rendering.table
 
 import com.tosin.docprocessor.data.parser.internal.models.TextSpan
 import com.tosin.docprocessor.domain.document.model.BlockNode
-import com.tosin.docprocessor.domain.document.model.style.Border
 import com.tosin.docprocessor.domain.document.model.style.CellBorders
-import com.tosin.docprocessor.domain.document.model.style.CellStyle
 import com.tosin.docprocessor.domain.document.model.style.Shading
-import com.tosin.docprocessor.domain.document.model.style.TableBorderSide
-import com.tosin.docprocessor.domain.document.model.style.TableRegion
-import com.tosin.docprocessor.domain.document.model.style.TableRegionStyle
-import com.tosin.docprocessor.domain.document.model.style.TableStyle
+import com.tosin.docprocessor.domain.document.model.style.TableAnchor
 import com.tosin.docprocessor.domain.document.model.style.TextAlignment
 import com.tosin.docprocessor.domain.document.model.style.VerticalCellAlign
-import com.tosin.docprocessor.domain.document.model.style.VerticalMerge
 
 /**
  * Renderer-ready, fully resolved table presentation.
@@ -30,6 +24,10 @@ data class TablePresentation(
     val columnCount: Int,
     /** Table width in points (`w:tblW`/`style:width`); null = auto. */
     val widthPoints: Double?,
+    /** `w:tblW@w:type`: `dxa` / `pct` / `auto` / `nil`; null = unspecified. */
+    val widthType: String? = null,
+    /** Percentage width when [widthType] is `pct` (0–100 scale). */
+    val widthPercent: Double? = null,
     val alignment: TextAlignment?,
     /** Table-level shading painted behind the whole grid. Null = transparent. */
     val shading: Shading?,
@@ -45,7 +43,9 @@ data class TablePresentation(
     val gridColumnWidthsPt: List<Double?>,
     val caption: String?,
     val description: String?,
-    val rows: List<TableRowPresentation>
+    val rows: List<TableRowPresentation>,
+    /** Anchor/float model (WF-H17); INLINE by default. */
+    val anchor: TableAnchor = TableAnchor()
 ) {
     val isEmpty: Boolean get() = rows.isEmpty() || columnCount == 0
 }
@@ -53,18 +53,18 @@ data class TablePresentation(
 /**
  * Slices a resolved presentation for a page break after [rowsThatFit] rows.
  * Mirrors how document rows are split: the continuation fragment repeats the
- * first (header) row when [repeatHeader] is set so its resolved borders,
- * shading and margins stay aligned with the repeated header.
+ * first [repeatHeaderRows] rows (the `w:tblHeader` run) so their resolved
+ * borders, shading and margins stay aligned with the repeated header.
  */
 fun TablePresentation.splitForContinuation(
     rowsThatFit: Int,
-    repeatHeader: Boolean
+    repeatHeaderRows: Int
 ): Pair<TablePresentation, TablePresentation> {
     fun split(values: List<TableRowPresentation>): Pair<List<TableRowPresentation>, List<TableRowPresentation>> {
         if (values.isEmpty()) return emptyList<TableRowPresentation>() to emptyList()
         val first = values.take(rowsThatFit)
         val remaining = buildList {
-            if (repeatHeader) add(values.first())
+            addAll(values.take(repeatHeaderRows.coerceAtMost(values.size)))
             addAll(values.drop(rowsThatFit))
         }
         return first to remaining
@@ -73,6 +73,7 @@ fun TablePresentation.splitForContinuation(
     return copy(rows = firstRows) to copy(rows = remainingRows)
 }
 
+/** One dense table row; [cells] has exactly [TablePresentation.columnCount] entries. */
 data class TableRowPresentation(
     val isHeader: Boolean,
     val heightPoints: Double?,
@@ -80,6 +81,7 @@ data class TableRowPresentation(
     val cells: List<TableCellPresentation>
 )
 
+/** Fully resolved presentation of one logical grid cell. */
 data class TableCellPresentation(
     val columnIndex: Int,
     val colSpan: Int,
@@ -87,6 +89,10 @@ data class TableCellPresentation(
     /** True for hMerge/vMerge continuation positions — renderers must skip. */
     val isCovered: Boolean,
     val widthPoints: Double?,
+    /** `w:tcW@w:type`: `dxa` / `pct` / `auto` / `nil`; null = unspecified. */
+    val widthType: String? = null,
+    /** Percentage width when [widthType] is `pct` (0–100 scale). */
+    val widthPercent: Double? = null,
     /**
      * Resolved cell shading (cell direct > conditional region). Null fill or
      * null shading paints nothing; the table-level [TablePresentation.shading]
@@ -123,8 +129,6 @@ data class TableCellPresentation(
  */
 object TablePresentationResolver {
 
-    private val NO_PAINT_STYLES = setOf("nil", "none", "zero")
-
     /**
      * @param spansFor extracts styled text spans for a cell. The legacy
      *   adapter supplies its inline-walk; tests may pass `{ emptyList() }`.
@@ -133,11 +137,13 @@ object TablePresentationResolver {
         table: BlockNode.Table,
         spansFor: (BlockNode.TableCell) -> List<TextSpan> = { emptyList() }
     ): TablePresentation {
-        val anchors = placeAnchors(table)
+        val anchors = TableGridNormalizer.placeAnchors(table)
         if (anchors.isEmpty()) {
             return TablePresentation(
                 columnCount = 0,
                 widthPoints = table.style.widthPoints,
+                widthType = table.style.widthType,
+                widthPercent = table.style.widthPercent,
                 alignment = table.style.alignment,
                 shading = table.style.shading,
                 borders = table.style.borders,
@@ -147,23 +153,25 @@ object TablePresentationResolver {
                 gridColumnWidthsPt = table.gridColumns,
                 caption = table.style.caption,
                 description = table.style.description,
-                rows = emptyList()
+                rows = emptyList(),
+                anchor = table.style.anchor ?: TableAnchor()
             )
         }
 
         val rowCount = table.rows.size
         val columnCount = anchors.maxOf { it.col + it.colSpan }
-        val grid = buildGrid(anchors, rowCount, columnCount)
+        val grid = TableGridNormalizer.buildGrid(anchors, rowCount, columnCount)
 
         val rows = table.rows.mapIndexed { rowIndex, row ->
             val cells = (0 until columnCount).map { column ->
                 val anchor = grid[rowIndex][column]
                 when {
-                    anchor == null -> emptyCell(column)
+                    anchor == null -> TableCellStyleResolver.emptyCell(column)
                     // Positions inside an anchor's span (h or v) are covered.
                     anchor.covered || anchor.row != rowIndex || anchor.col != column ->
-                        coveredCell(column)
-                    else -> resolveCell(
+                        TableCellStyleResolver.coveredCell(column)
+
+                    else -> TableCellStyleResolver.resolveCell(
                         table = table.style,
                         anchor = anchor,
                         rowIndex = rowIndex,
@@ -184,6 +192,8 @@ object TablePresentationResolver {
         return TablePresentation(
             columnCount = columnCount,
             widthPoints = table.style.widthPoints,
+            widthType = table.style.widthType,
+            widthPercent = table.style.widthPercent,
             alignment = table.style.alignment,
             shading = table.style.shading,
             borders = table.style.borders,
@@ -193,388 +203,8 @@ object TablePresentationResolver {
             gridColumnWidthsPt = table.gridColumns,
             caption = table.style.caption,
             description = table.style.description,
-            rows = rows
+            rows = rows,
+            anchor = table.style.anchor ?: TableAnchor()
         )
     }
-
-    // ------------------------------------------------------------------
-    // Grid / merge normalization
-    // ------------------------------------------------------------------
-
-    private class Anchor(
-        val row: Int,
-        val cellIndex: Int,
-        val cell: BlockNode.TableCell,
-        val col: Int,
-        val colSpan: Int,
-        var rowSpan: Int = 1,
-        var covered: Boolean = false,
-        /** Row in which [rowSpan] was last extended (dedupe multi-column continues). */
-        var lastExtendedRow: Int = -1
-    ) {
-        val bottomRow: Int get() = row + rowSpan - 1
-        val rightCol: Int get() = col + colSpan - 1
-    }
-
-    /**
-     * Places every logical cell on the grid, resolving `gridSpan` and
-     * `vMerge` (RESTART/CONTINUE) into anchor spans and covered positions.
-     */
-    private fun placeAnchors(table: BlockNode.Table): List<Anchor> {
-        val anchors = mutableListOf<Anchor>()
-        // Start column of each cell per row (advancing by grid span).
-        val startColumns = table.rows.map { row ->
-            var column = 0
-            row.cells.map { cell ->
-                val start = column
-                column += cell.style.gridSpan.coerceAtLeast(1)
-                start
-            }
-        }
-        val columnCount = maxOf(
-            table.rows.maxOfOrNull { row -> row.cells.sumOf { it.style.gridSpan.coerceAtLeast(1) } } ?: 0,
-            table.gridColumns.size,
-            0
-        )
-        if (columnCount == 0) return emptyList()
-
-        // occupancy[row][col] -> anchor covering that position (for neighbour lookups)
-        val occupancy = List(table.rows.size) { arrayOfNulls<Anchor>(columnCount) }
-        val active = mutableMapOf<Int, Anchor>()
-
-        fun close(column: Int) {
-            active.remove(column)
-        }
-
-        table.rows.forEachIndexed { rowIndex, row ->
-            val seenColumns = mutableSetOf<Int>()
-            row.cells.forEachIndexed { cellIndex, cell ->
-                val col = startColumns[rowIndex].getOrElse(cellIndex) { seenColumns.size }
-                if (col >= columnCount) {
-                    seenColumns += col
-                    return@forEachIndexed
-                }
-                val span = cell.style.gridSpan.coerceIn(1, columnCount - col)
-                when (cell.style.verticalMerge) {
-                    VerticalMerge.CONTINUE -> {
-                        val anchor = active[col]
-                        if (anchor != null && anchor.lastExtendedRow != rowIndex) {
-                            anchor.rowSpan++
-                            anchor.lastExtendedRow = rowIndex
-                            val covered = Anchor(
-                                row = rowIndex, cellIndex = cellIndex, cell = cell,
-                                col = col, colSpan = span, covered = true
-                            )
-                            anchors += covered
-                            mark(occupancy, rowIndex, col, span, anchor, columnCount)
-                        } else {
-                            // Orphaned continuation: render as an ordinary cell.
-                            val orphan = Anchor(
-                                row = rowIndex, cellIndex = cellIndex, cell = cell,
-                                col = col, colSpan = span
-                            )
-                            anchors += orphan
-                            mark(occupancy, rowIndex, col, span, orphan, columnCount)
-                        }
-                    }
-
-                    VerticalMerge.RESTART -> {
-                        close(col)
-                        val anchor = Anchor(
-                            row = rowIndex, cellIndex = cellIndex, cell = cell,
-                            col = col, colSpan = span
-                        )
-                        anchors += anchor
-                        active[col] = anchor
-                        mark(occupancy, rowIndex, col, span, anchor, columnCount)
-                    }
-
-                    VerticalMerge.NONE -> {
-                        close(col)
-                        val anchor = Anchor(
-                            row = rowIndex, cellIndex = cellIndex, cell = cell,
-                            col = col, colSpan = span
-                        )
-                        anchors += anchor
-                        mark(occupancy, rowIndex, col, span, anchor, columnCount)
-                    }
-                }
-                seenColumns += col
-            }
-            // Columns no longer carrying a merge continuation close their span.
-            active.keys.toList().filterNot { it in seenColumns }.forEach(::close)
-        }
-        return anchors
-    }
-
-    private fun mark(
-        occupancy: List<Array<Anchor?>>,
-        row: Int,
-        col: Int,
-        span: Int,
-        anchor: Anchor,
-        columnCount: Int
-    ) {
-        for (c in col until (col + span).coerceAtMost(columnCount)) {
-            occupancy[row][c] = anchor
-        }
-    }
-
-    /** Dense grid of anchors per (row, column); null = empty grid position. */
-    private fun buildGrid(
-        anchors: List<Anchor>,
-        rowCount: Int,
-        columnCount: Int
-    ): Array<Array<Anchor?>> {
-        val grid = Array(rowCount) { arrayOfNulls<Anchor>(columnCount) }
-        anchors.forEach { anchor ->
-            for (r in anchor.row..anchor.bottomRow.coerceAtMost(rowCount - 1)) {
-                for (c in anchor.col..anchor.rightCol.coerceAtMost(columnCount - 1)) {
-                    grid[r][c] = anchor
-                }
-            }
-        }
-        return grid
-    }
-
-    // ------------------------------------------------------------------
-    // Style resolution
-    // ------------------------------------------------------------------
-
-    private fun resolveCell(
-        table: TableStyle,
-        anchor: Anchor,
-        rowIndex: Int,
-        rowCount: Int,
-        columnCount: Int,
-        grid: Array<Array<Anchor?>>,
-        spans: List<TextSpan>
-    ): TableCellPresentation {
-        val cell = anchor.cell
-        val style = cell.style
-        val regions = applicableRegions(table, anchor, rowIndex, rowCount, columnCount)
-
-        val shading = style.shading
-            ?: regions.firstNotNullOfOrNull { it.shading }
-
-        val borders = CellBorders(
-            top = resolveBorderSide(table, regions, style, TableBorderSide.TOP, anchor, exterior = anchor.row == 0),
-            right = resolveBorderSide(table, regions, style, TableBorderSide.RIGHT, anchor, exterior = anchor.rightCol == columnCount - 1),
-            bottom = resolveBorderSide(table, regions, style, TableBorderSide.BOTTOM, anchor, exterior = anchor.bottomRow == rowCount - 1),
-            left = resolveBorderSide(table, regions, style, TableBorderSide.LEFT, anchor, exterior = anchor.col == 0)
-        )
-
-        val paintBorders = CellBorders(
-            top = paintable(edgeTop(table, anchor, rowIndex, columnCount, grid, borders)),
-            right = paintable(if (anchor.rightCol == columnCount - 1) borders.right else null),
-            bottom = paintable(if (anchor.bottomRow == rowCount - 1) borders.bottom else null),
-            left = paintable(edgeLeft(table, anchor, rowIndex, columnCount, grid, borders))
-        )
-
-        val margins = resolveMargins(table, regions, style, borders)
-
-        val horizontalAlign = cell.blocks.firstNotNullOfOrNull { block ->
-            when (block) {
-                is BlockNode.Paragraph -> block.style.alignment
-                is BlockNode.Heading -> block.style.alignment
-                else -> null
-            }
-        } ?: regions.firstNotNullOfOrNull { it.paragraphStyle?.alignment }
-
-        return TableCellPresentation(
-            columnIndex = anchor.col,
-            colSpan = anchor.colSpan,
-            rowSpan = anchor.rowSpan,
-            isCovered = false,
-            widthPoints = style.widthPoints,
-            shading = shading,
-            borders = borders,
-            paintBorders = paintBorders,
-            margins = margins,
-            verticalAlign = style.verticalAlign,
-            horizontalAlign = horizontalAlign,
-            textDirection = style.textDirection,
-            spans = spans
-        )
-    }
-
-    /**
-     * Region precedence follows the OOXML `w:tblStylePr` ordering: corner
-     * cells, then first/last row/column, then horizontal and vertical bands.
-     * Earlier regions win per property.
-     */
-    private fun applicableRegions(
-        table: TableStyle,
-        anchor: Anchor,
-        rowIndex: Int,
-        rowCount: Int,
-        columnCount: Int
-    ): List<TableRegionStyle> {
-        if (table.regions.isEmpty()) return emptyList()
-        val firstRow = rowIndex == 0
-        val lastRow = anchor.bottomRow == rowCount - 1
-        val firstCol = anchor.col == 0
-        val lastCol = anchor.rightCol == columnCount - 1
-        val band1Horz = rowIndex % 2 == 0
-        val band2Horz = rowIndex % 2 == 1
-        val band1Vert = anchor.col % 2 == 0
-        val band2Vert = anchor.col % 2 == 1
-
-        val order = buildList {
-            if (firstRow && firstCol) add(TableRegion.NORTHWEST_CELL)
-            if (firstRow && lastCol) add(TableRegion.NORTHEAST_CELL)
-            if (lastRow && firstCol) add(TableRegion.SOUTHWEST_CELL)
-            if (lastRow && lastCol) add(TableRegion.SOUTHEAST_CELL)
-            if (firstRow) add(TableRegion.FIRST_ROW)
-            if (lastRow) add(TableRegion.LAST_ROW)
-            if (firstCol) add(TableRegion.FIRST_COLUMN)
-            if (lastCol) add(TableRegion.LAST_COLUMN)
-            if (band1Horz) add(TableRegion.BAND1_HORIZONTAL)
-            if (band2Horz) add(TableRegion.BAND2_HORIZONTAL)
-            if (band1Vert) add(TableRegion.BAND1_VERTICAL)
-            if (band2Vert) add(TableRegion.BAND2_VERTICAL)
-        }
-        return order.mapNotNull(table.regions::get)
-    }
-
-    /**
-     * Resolves one border side: cell direct > conditional regions > table
-     * level. Table-level lookup uses [exterior] to choose outer borders vs
-     * `insideH`/`insideV` interior borders.
-     */
-    private fun resolveBorderSide(
-        table: TableStyle,
-        regions: List<TableRegionStyle>,
-        cell: CellStyle,
-        side: TableBorderSide,
-        anchor: Anchor,
-        exterior: Boolean
-    ): Border? {
-        cell.borders.side(side)?.let { return it }
-        regions.firstNotNullOfOrNull { it.borders.side(side) }?.let { return it }
-        if (exterior) return table.borders.side(side)
-        // insideBorders maps top/bottom -> insideH and left/right -> insideV,
-        // so the same side lookup yields the correct interior border. Null inside
-        // borders fall back to the outer table borders so table-level border
-        // definitions (e.g. ODT fo:border or DOCX outer tblBorders) apply to
-        // interior cells when no explicit inside border is specified.
-        return table.insideBorders?.side(side) ?: table.borders.side(side)
-    }
-
-    /** Top edge: own resolved top, else the bottom border of the cell above. */
-    private fun edgeTop(
-        table: TableStyle,
-        anchor: Anchor,
-        rowIndex: Int,
-        columnCount: Int,
-        grid: Array<Array<Anchor?>>,
-        borders: CellBorders
-    ): Border? {
-        borders.top?.let { return it }
-        if (rowIndex == 0) return null
-        val above = grid[rowIndex - 1][anchor.col] ?: return null
-        if (above === anchor || above.covered) {
-            // Covered positions belong to the same anchor; no shared edge here.
-            return null
-        }
-        return aboveResolvedBottom(above, table, grid, rowIndex - 1, columnCount)
-    }
-
-    private fun aboveResolvedBottom(
-        above: Anchor,
-        table: TableStyle,
-        grid: Array<Array<Anchor?>>,
-        rowIndex: Int,
-        columnCount: Int
-    ): Border? {
-        // Recompute the above anchor's bottom border in its own context.
-        val rowCount = grid.size
-        val regions = applicableRegions(table, above, rowIndex, rowCount, columnCount)
-        return resolveBorderSide(
-            table, regions, above.cell.style, TableBorderSide.BOTTOM, above,
-            exterior = above.bottomRow == rowCount - 1
-        )
-    }
-
-    /** Left edge: own resolved left, else the right border of the left neighbour. */
-    private fun edgeLeft(
-        table: TableStyle,
-        anchor: Anchor,
-        rowIndex: Int,
-        columnCount: Int,
-        grid: Array<Array<Anchor?>>,
-        borders: CellBorders
-    ): Border? {
-        borders.left?.let { return it }
-        if (anchor.col == 0) return null
-        val left = grid[rowIndex][anchor.col - 1] ?: return null
-        if (left === anchor || left.covered) return null
-        val regions = applicableRegions(table, left, rowIndex, grid.size, columnCount)
-        return resolveBorderSide(
-            table, regions, left.cell.style, TableBorderSide.RIGHT, left,
-            exterior = left.rightCol == columnCount - 1
-        )
-    }
-
-    /** Converts a resolved border to a paint instruction; null = do not draw. */
-    private fun paintable(border: Border?): Border? {
-        if (border == null) return null
-        val style = border.style?.lowercase()
-        if (style != null && style in NO_PAINT_STYLES) return null
-        if (border.widthPoints != null && border.widthPoints <= 0.0) return null
-        return border
-    }
-
-    /**
-     * Resolves cell padding per side. A border's `space` (OOXML `w:space`,
-     * the gap between the border stroke and cell content) is folded into the
-     * side's padding so both renderers honour it without extra plumbing.
-     */
-    private fun resolveMargins(
-        table: TableStyle,
-        regions: List<TableRegionStyle>,
-        cell: CellStyle,
-        borders: CellBorders
-    ): CellBorders {
-        fun side(s: TableBorderSide): Border? {
-            // Border spacing only applies to borders that can actually paint.
-            val border = borders.side(s)
-            val borderStyle = border?.style?.lowercase()
-            val space = if (
-                border != null &&
-                (borderStyle == null || borderStyle !in NO_PAINT_STYLES) &&
-                (border.widthPoints == null || border.widthPoints!! > 0.0)
-            ) border.space ?: 0.0 else 0.0
-            cell.margins?.side(s)?.widthPoints?.let { return Border(widthPoints = it + space) }
-            regions.firstNotNullOfOrNull { it.cellMargins?.side(s)?.widthPoints }?.let {
-                return Border(widthPoints = it + space)
-            }
-            return table.cellMargins?.side(s)?.widthPoints?.let { Border(widthPoints = it + space) }
-        }
-        return CellBorders(
-            top = side(TableBorderSide.TOP),
-            right = side(TableBorderSide.RIGHT),
-            bottom = side(TableBorderSide.BOTTOM),
-            left = side(TableBorderSide.LEFT)
-        )
-    }
-
-    private fun emptyCell(column: Int): TableCellPresentation = TableCellPresentation(
-        columnIndex = column,
-        colSpan = 1,
-        rowSpan = 1,
-        isCovered = false,
-        widthPoints = null,
-        shading = null,
-        borders = CellBorders(),
-        paintBorders = CellBorders(),
-        margins = CellBorders(),
-        verticalAlign = null,
-        horizontalAlign = null,
-        textDirection = null,
-        spans = emptyList()
-    )
-
-    private fun coveredCell(column: Int): TableCellPresentation =
-        emptyCell(column).copy(isCovered = true)
 }

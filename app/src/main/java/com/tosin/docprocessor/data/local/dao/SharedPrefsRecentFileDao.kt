@@ -5,9 +5,6 @@ import com.tosin.docprocessor.data.local.entities.RecentFile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
-import org.json.JSONArray
-import org.json.JSONObject
 import javax.inject.Inject
 
 class SharedPrefsRecentFileDao @Inject constructor(
@@ -17,7 +14,10 @@ class SharedPrefsRecentFileDao @Inject constructor(
     private val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val entries = MutableStateFlow(loadEntries())
 
-    override fun getRecentFiles(): Flow<List<RecentFile>> = entries.map { it.take(MAX_VISIBLE_FILES) }
+    // All stored rows are emitted: MAX_STORED_FILES already bounds the list,
+    // so a separate (smaller) visible cap would hide recents with no UI to
+    // reach them (WF-A13).
+    override fun getRecentFiles(): Flow<List<RecentFile>> = entries
 
     override suspend fun insertFile(file: RecentFile) {
         val updatedEntries = entries.value
@@ -26,6 +26,15 @@ class SharedPrefsRecentFileDao @Inject constructor(
             .sortedByDescending { it.lastAccessed }
             .take(MAX_STORED_FILES)
 
+        persist(updatedEntries)
+    }
+
+    override suspend fun updateFile(oldUri: String, file: RecentFile) {
+        val updatedEntries = entries.value
+            .filterNot { it.uri == oldUri || it.uri == file.uri }
+            .plus(file)
+            .sortedByDescending { it.lastAccessed }
+            .take(MAX_STORED_FILES)
         persist(updatedEntries)
     }
 
@@ -46,43 +55,53 @@ class SharedPrefsRecentFileDao @Inject constructor(
 
     private fun persist(updatedEntries: List<RecentFile>) {
         entries.value = updatedEntries
-        val jsonArray = JSONArray()
-        updatedEntries.forEach { file ->
-            jsonArray.put(
-                JSONObject()
-                    .put("uri", file.uri)
-                    .put("fileName", file.fileName)
-                    .put("mimeType", file.mimeType)
-                    .put("fileSize", file.fileSize)
-                    .put("lastAccessed", file.lastAccessed)
-            )
-        }
-        preferences.edit().putString(KEY_RECENT_FILES, jsonArray.toString()).apply()
+        preferences.edit().putString(KEY_RECENT_FILES, recentFilesToJson(updatedEntries)).apply()
     }
 
-    private fun loadEntries(): List<RecentFile> = runCatching {
-        val rawJson = preferences.getString(KEY_RECENT_FILES, null) ?: return emptyList()
-        val jsonArray = JSONArray(rawJson)
-        buildList {
-            for (index in 0 until jsonArray.length()) {
-                val item = jsonArray.getJSONObject(index)
-                add(
-                    RecentFile(
-                        uri = item.optString("uri"),
-                        fileName = item.optString("fileName"),
-                        mimeType = item.optString("mimeType"),
-                        fileSize = item.optLong("fileSize"),
-                        lastAccessed = item.optLong("lastAccessed")
-                    )
-                )
-            }
-        }.sortedByDescending { it.lastAccessed }
-    }.getOrDefault(emptyList())
+    private fun loadEntries(): List<RecentFile> =
+        recentFilesFromJson(preferences.getString(KEY_RECENT_FILES, null))
 
     private companion object {
         const val PREFS_NAME = "tdoc_recent_files"
         const val KEY_RECENT_FILES = "recent_files"
-        const val MAX_VISIBLE_FILES = 5
         const val MAX_STORED_FILES = 20
     }
 }
+
+/**
+ * JSON (de)serialization for the recents store, kept Android-free so JVM unit
+ * tests can exercise it without Robolectric.
+ */
+internal fun recentFilesToJson(files: List<RecentFile>): String {
+    val jsonArray = org.json.JSONArray()
+    files.forEach { file ->
+        jsonArray.put(
+            org.json.JSONObject()
+                .put("uri", file.uri)
+                .put("fileName", file.fileName)
+                .put("mimeType", file.mimeType)
+                .put("fileSize", file.fileSize)
+                .put("lastAccessed", file.lastAccessed)
+        )
+    }
+    return jsonArray.toString()
+}
+
+internal fun recentFilesFromJson(rawJson: String?): List<RecentFile> = runCatching {
+    val json = rawJson ?: return emptyList()
+    val jsonArray = org.json.JSONArray(json)
+    buildList {
+        for (index in 0 until jsonArray.length()) {
+            val item = jsonArray.optJSONObject(index) ?: continue
+            add(
+                RecentFile(
+                    uri = item.optString("uri"),
+                    fileName = item.optString("fileName"),
+                    mimeType = item.optString("mimeType"),
+                    fileSize = item.optLong("fileSize"),
+                    lastAccessed = item.optLong("lastAccessed")
+                )
+            )
+        }
+    }.sortedByDescending { it.lastAccessed }
+}.getOrDefault(emptyList())

@@ -37,6 +37,25 @@ By participating in this project, you agree to abide by our Code of Conduct.
 - Write clear, concise comments where necessary.
 - Ensure all public APIs are documented.
 
+## Parser conformance corpus maintenance
+
+The self-generated DOCX/ODT corpus lives in
+`app/src/test/resources/conformance/`; `SOURCES.md` records each file's origin,
+generator version and SHA-256, and `manifest.json` is verified on every test
+run. When adding or changing parser behaviour:
+
+1. Add or extend a fixture in `DocxRoundTripFixtureFactory` /
+   `OdtRoundTripFixtureFactory` (or the in-memory hostile cases in
+   `ConformanceRunner`) — never download third-party documents.
+2. Regenerate corpus files with
+   `TDOC_WRITE_CONFORMANCE_FIXTURES=true ./gradlew :app:testDebugUnitTest --tests '*ConformanceFixtureGeneratorTest'`
+   and review the resulting hash changes.
+3. Regenerate expected summaries with
+   `-Dtdoc.updateConformance=true` (or `TDOC_UPDATE_CONFORMANCE=true`) and
+   commit the reviewed JSON diffs together with the code change.
+4. Keep the known-limitation registries in the fidelity matrices small; remove
+   an entry when a loss is fixed so the list keeps shrinking.
+
 ## Licensing
 
 By contributing to TDoc, you agree that your contributions will be licensed under the **GNU General Public License v3.0 (GPL-3.0)**.

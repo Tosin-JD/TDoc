@@ -13,6 +13,8 @@ import com.tosin.docprocessor.domain.formatting.ListTemplate
 import com.tosin.docprocessor.domain.formatting.ParagraphFormat
 import com.tosin.docprocessor.domain.formatting.ParagraphFormatUnits
 import com.tosin.docprocessor.domain.model.DocumentElement
+import com.tosin.docprocessor.domain.style.ParagraphStyleEditPolicy
+import com.tosin.docprocessor.domain.style.StyleDeletionPolicy
 
 /**
  * Applies paragraph formatting, styles, indentation, and list structures to document text.
@@ -91,6 +93,37 @@ class ParagraphAndListFormatCommands(
             session.applyMutation(next, "paragraph style", refreshOutline = true)
         }
         session.refreshParagraphFormatState()
+    }
+
+    fun saveParagraphStyle(entry: ParagraphStyleGalleryPolicy.Entry) {
+        if (!session.canEditBlocks()) return
+        val styles = session.parsedDocument.styles
+        val name = entry.name.trim().ifBlank { return }
+        val existing = styles.paragraphStyles[entry.id]
+        val (catalogue, _) = if (existing != null) {
+            styles.copy(paragraphStyles = styles.paragraphStyles + (entry.id to entry.style.copy(
+                styleId = entry.id, styleName = name
+            ))) to entry.style
+        } else ParagraphStyleEditPolicy.createStyle(
+            name = name,
+            paragraphProperties = entry.style,
+            catalogue = styles
+        )
+        session.parsedDocument = session.parsedDocument.copy(
+            styles = catalogue
+        )
+        session.syncDocumentState(hasUnsavedChanges = true)
+    }
+
+    fun deleteParagraphStyle(id: String) {
+        if (!session.canEditBlocks() || id.equals("Normal", true) || id.startsWith("Heading", true)) return
+        val (catalogue, elements) = StyleDeletionPolicy.deleteParagraphStyle(
+            session.parsedDocument.styles, session.documentElements, id
+        )
+        if (catalogue == session.parsedDocument.styles) return
+        session.parsedDocument = session.parsedDocument.copy(styles = catalogue)
+        session.applyMutation(elements, "delete paragraph style", refreshOutline = true)
+        session.syncDocumentState(hasUnsavedChanges = true)
     }
 
     /** Restores the document default paragraph style on the active selection. */

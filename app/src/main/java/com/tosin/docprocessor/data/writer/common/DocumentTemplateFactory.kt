@@ -43,9 +43,32 @@ object DocumentTemplateFactory {
         val sourceFormat = when {
             mimeType.contains("wordprocessingml") || mimeType.endsWith("docx") -> SourceFormat.DOCX
             mimeType.contains("opendocument") || mimeType.endsWith("odt") -> SourceFormat.ODT
+            mimeType.contains("rtf") || mimeType.endsWith("rtf") -> SourceFormat.RTF
+            mimeType.contains("html") || mimeType.endsWith("html") ||
+                mimeType.endsWith("htm") -> SourceFormat.HTML
+            mimeType.startsWith("text/") -> SourceFormat.TXT
             else -> SourceFormat.UNKNOWN
         }
 
+        val styles = defaultStyles()
+        val emptyParagraph = BlockNode.Paragraph(
+            inlines = listOf(InlineNode.Text("")),
+            style = styles.defaultParagraphStyle
+        )
+
+        return ParsedDocument(
+            blocks = listOf(emptyParagraph),
+            styles = styles,
+            sections = listOf(defaultSection()),
+            sourceFormat = sourceFormat
+        )
+    }
+
+    /**
+     * Default style catalogue (Normal paragraph style, 11 pt default run) shared
+     * by new documents and plain-text imports so both render identically.
+     */
+    fun defaultStyles(): StyleCatalogue {
         val defaultParagraphStyle = ParagraphStyle(
             styleId = "Normal",
             styleName = "Normal"
@@ -53,12 +76,15 @@ object DocumentTemplateFactory {
         val defaultTextStyle = TextStyle(
             fontSizePoints = 11.0
         )
-        val styles = StyleCatalogue(
+        return StyleCatalogue(
             defaultParagraphStyle = defaultParagraphStyle,
             defaultTextStyle = defaultTextStyle,
             paragraphStyles = mapOf("Normal" to defaultParagraphStyle)
         )
+    }
 
+    /** Default A4 section with 1-inch margins shared by new documents and text imports. */
+    fun defaultSection(): SectionStyle {
         val page = PageStyle(
             widthPoints = A4_WIDTH_PT,
             heightPoints = A4_HEIGHT_PT,
@@ -69,20 +95,6 @@ object DocumentTemplateFactory {
                 leftPoints = MARGIN_1_INCH_PT
             )
         )
-        val section = SectionStyle(page = page)
-
-        // ISO/IEC 29500-1 §17.18.2: a w:body must contain at least one w:p.
-        val emptyParagraph = BlockNode.Paragraph(
-            inlines = listOf(InlineNode.Text("")),
-            style = defaultParagraphStyle
-        )
-
-        return ParsedDocument(
-            blocks = listOf(emptyParagraph),
-            styles = styles,
-            sections = listOf(section),
-            sourceFormat = sourceFormat
-        )
+        return SectionStyle(page = page)
     }
 }
-

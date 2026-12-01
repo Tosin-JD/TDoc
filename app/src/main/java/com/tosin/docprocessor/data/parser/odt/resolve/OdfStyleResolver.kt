@@ -30,6 +30,7 @@ class OdfStyleResolver private constructor(
     private val rowPool: Map<String, Element>,
     private val pageLayouts: Map<String, PageStyle>,
     private val masterPageLayouts: Map<String, String>,
+    private val allStyles: Map<String, Element>,
     private val defaultParagraphStyle: ParagraphStyle,
     private val defaultTextStyle: TextStyle
 ) {
@@ -46,7 +47,12 @@ class OdfStyleResolver private constructor(
             if (!textPool.containsKey(name)) return@getOrPut defaultTextStyle
             var result = defaultTextStyle
             chain(name, textPool).forEach { result = result.mergedWith(OdfTextProperties.parse(it)) }
-            result
+            val elem = textPool[name]
+            result.copy(
+                characterStyleId = name,
+                characterStyleName = name,
+                basedOn = elem?.attrNs(Ns.STYLE, "parent-style-name")
+            )
         }
     }
 
@@ -56,7 +62,13 @@ class OdfStyleResolver private constructor(
             if (!paragraphPool.containsKey(name)) return@getOrPut defaultParagraphStyle
             var result = defaultParagraphStyle
             chain(name, paragraphPool).forEach { result = result.mergedWith(OdfParagraphProperties.parse(it)) }
-            result.copy(styleId = name, styleName = name)
+            val elem = paragraphPool[name]
+            result.copy(
+                styleId = name,
+                styleName = name,
+                basedOn = elem?.attrNs(Ns.STYLE, "parent-style-name"),
+                next = elem?.attrNs(Ns.STYLE, "next-style-name")
+            )
         }
     }
 
@@ -93,6 +105,9 @@ class OdfStyleResolver private constructor(
     }
 
     fun pageStyle(name: String?): PageStyle = name?.let(pageLayouts::get) ?: PageStyle()
+
+    /** Raw graphic style element used by picture-style extraction (WF-I14). */
+    fun graphicStyle(name: String?): Element? = name?.let(allStyles::get)
 
     /** Resolves a `style:master-page` name to its page layout geometry. */
     fun pageStyleForMasterPage(name: String?): PageStyle? =
@@ -149,6 +164,7 @@ class OdfStyleResolver private constructor(
             val rowPool = linkedMapOf<String, Element>()
             val pageLayouts = linkedMapOf<String, PageStyle>()
             val masterPageLayouts = linkedMapOf<String, String>()
+            val allStyles = linkedMapOf<String, Element>()
             var defaultParagraph = ParagraphStyle()
             var defaultText = TextStyle()
 
@@ -161,6 +177,9 @@ class OdfStyleResolver private constructor(
 
             roots.forEach { root ->
                 containers(root).forEach { container ->
+                    container.elementsNs(Ns.STYLE, "style").forEach { style ->
+                        style.attrNs(Ns.STYLE, "name")?.let { name -> allStyles[name] = style }
+                    }
                     collectStyles(
                         container,
                         "style",
@@ -191,7 +210,7 @@ class OdfStyleResolver private constructor(
             }
             return OdfStyleResolver(
                 textPool, paragraphPool, sectionMasterPages, listPool, tablePool, cellPool,
-                columnPool, rowPool, pageLayouts, masterPageLayouts, defaultParagraph, defaultText
+                columnPool, rowPool, pageLayouts, masterPageLayouts, allStyles, defaultParagraph, defaultText
             )
         }
 

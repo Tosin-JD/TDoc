@@ -42,10 +42,10 @@ data class DocumentColorTokens(
         )
 
         val Dark = DocumentColorTokens(
-            canvasBackground = 0xFF1E1E1E.toInt(),
-            pageBackground = 0xFF2B2B2B.toInt(),
-            contentText = 0xFFECECEC.toInt(),
-            secondaryText = 0xFFBDBDBD.toInt(),
+            canvasBackground = 0xFF181818.toInt(),
+            pageBackground = 0xFF222222.toInt(),
+            contentText = 0xFFF5F5F5.toInt(),
+            secondaryText = 0xFFC8C8C8.toInt(),
             tableBackground = 0xFF323232.toInt(),
             tableHeaderBackground = 0xFF3C3C3C.toInt(),
             tableHeaderText = 0xFFECECEC.toInt(),

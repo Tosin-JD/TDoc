@@ -12,6 +12,8 @@ import com.tosin.docprocessor.domain.formatting.CharacterFormatSnapshot
 import com.tosin.docprocessor.domain.formatting.CharacterStylePolicy
 import com.tosin.docprocessor.domain.formatting.FormatPainterPolicy
 import com.tosin.docprocessor.domain.model.DocumentElement
+import com.tosin.docprocessor.domain.style.CharacterStyleEditPolicy
+import com.tosin.docprocessor.domain.style.StyleDeletionPolicy
 
 /**
  * Applies character formatting, styles, and case transformations to document text.
@@ -20,8 +22,8 @@ class CharacterFormatCommands(
     private val session: EditorSession,
     private val editorPreferences: EditorPreferences? = session.editorPreferences
 ) {
-    internal var pendingCharacterFormat: CharacterFormat? = null
-    internal var pendingClearFormatting = false
+    // Pending collapsed-caret format lives on the session so TextEdits can
+    // consume it on the next committed field update (TODO6).
     private var formatPainterSnapshot: CharacterFormatSnapshot? = null
     private var formatPainterSticky = false
 
@@ -60,7 +62,7 @@ class CharacterFormatCommands(
             var touched = false
             ranges.forEach { range ->
                 if (range.collapsed) {
-                    pendingCharacterFormat = mergePendingFormat(patch)
+                    session.pendingCharacterFormat = mergePendingFormat(patch)
                 } else {
                     spans = CharacterFormatPolicy.apply(spans, range.min, range.max, patch)
                     touched = true
@@ -72,8 +74,8 @@ class CharacterFormatCommands(
             } else element
         }
         if (mutated) {
-            pendingCharacterFormat = null
-            pendingClearFormatting = false
+            session.pendingCharacterFormat = null
+            session.pendingClearFormatting = false
             session.applyMutation(newElements, "character format", coalesceKey = "format:${sel.elementId}")
         }
         session.refreshCharacterFormatState()
@@ -118,10 +120,10 @@ class CharacterFormatCommands(
         }
         val allCollapsed = parts.all { it.collapsed }
         if (allCollapsed) {
-            pendingClearFormatting = true
-            pendingCharacterFormat = null
+            session.pendingClearFormatting = true
+            session.pendingCharacterFormat = null
         } else if (mutated) {
-            pendingClearFormatting = false
+            session.pendingClearFormatting = false
             session.applyMutation(newElements, "clear formatting", coalesceKey = "format:${sel.elementId}")
         }
         session.refreshCharacterFormatState()
@@ -162,12 +164,14 @@ class CharacterFormatCommands(
                     ?.let { it as? DocumentElement.Paragraph }
                     ?.let { FormatPainterPolicy.capture(it.spans, sel.min, sel.max) }
             }
+
             is DocumentSelection.Parts -> {
                 val first = sel.parts.firstOrNull() ?: return
                 session.documentElements.firstOrNull { it.id == first.elementId }
                     ?.let { it as? DocumentElement.Paragraph }
                     ?.let { FormatPainterPolicy.capture(it.spans, first.min, first.max) }
             }
+
             null -> null
         }
         if (FormatPainterPolicy.isApplicable(snapshot)) {
@@ -220,5 +224,47 @@ class CharacterFormatCommands(
             CharacterStylePolicy.toPatch(entry.style)
                 .copy(characterStyleId = entry.id, characterStyleName = entry.name)
         )
+    }
+
+    fun saveCharacterStyle(name: String) {
+        if (!session.canEditBlocks()) return
+        val selection = session.uiState.value.activeSelection ?: return
+        val range = when (selection) {
+            is DocumentSelection.Range -> selection
+            is DocumentSelection.Parts -> selection.parts.firstOrNull()
+        } ?: return
+        val paragraph = session.documentElements.filterIsInstance<DocumentElement.Paragraph>()
+            .firstOrNull { it.id == range.elementId } ?: return
+        var offset = 0
+        val span = paragraph.spans.firstOrNull { candidate ->
+            val from = offset
+            offset += candidate.text.length
+            from < range.max && offset > range.min
+        } ?: return
+        val prior = session.parsedDocument.styles.textStyles[span.characterStyleId]
+        val catalogue = if (prior != null) {
+            session.parsedDocument.styles.copy(textStyles = session.parsedDocument.styles.textStyles +
+                    (span.characterStyleId!! to prior.copy(
+                        fontAscii = span.fontFamily,
+                        fontSizePoints = span.fontSize?.toDouble(),
+                        bold = span.isBold,
+                        italic = span.isItalic,
+                        underline = span.underlineKind,
+                        color = span.color
+                    )))
+        } else CharacterStyleEditPolicy.fromSelection(span, name, catalogue = session.parsedDocument.styles).first
+        session.parsedDocument = session.parsedDocument.copy(styles = catalogue)
+        session.syncDocumentState(hasUnsavedChanges = true)
+    }
+
+    fun deleteCharacterStyle(id: String) {
+        if (!session.canEditBlocks()) return
+        val (catalogue, elements) = StyleDeletionPolicy.deleteCharacterStyle(
+            session.parsedDocument.styles, session.documentElements, id
+        )
+        if (catalogue == session.parsedDocument.styles) return
+        session.parsedDocument = session.parsedDocument.copy(styles = catalogue)
+        session.applyMutation(elements, "delete character style")
+        session.syncDocumentState(hasUnsavedChanges = true)
     }
 }

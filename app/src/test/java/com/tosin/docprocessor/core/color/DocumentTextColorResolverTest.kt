@@ -104,4 +104,12 @@ class DocumentTextColorResolverTest {
 
         assertEquals(lightTokens.contentText, resolved)
     }
+
+    @Test
+    fun `auto border color uses consumer chosen themed border color`() {
+        assertEquals(
+            tokens.tableBorder,
+            DocumentTextColorResolver.resolveBorderColor("auto", tokens, darkMode = false)
+        )
+    }
 }

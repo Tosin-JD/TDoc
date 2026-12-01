@@ -1,53 +1,109 @@
 package com.tosin.docprocessor.data.writer.common
 
-import com.tosin.docprocessor.data.parser.internal.models.TextSpan
+import com.tosin.docprocessor.data.diagnostics.CrashReporter
+import com.tosin.docprocessor.data.diagnostics.NoopCrashReporter
+import com.tosin.docprocessor.data.parser.internal.models.HeaderFooterKind as LegacyHeaderFooterKind
 import com.tosin.docprocessor.domain.document.model.BlockNode
+import com.tosin.docprocessor.domain.document.model.BreakKind
+import com.tosin.docprocessor.domain.document.model.HeaderFooterKind
+import com.tosin.docprocessor.domain.document.model.HeaderFooterStory
 import com.tosin.docprocessor.domain.document.model.InlineNode
-import com.tosin.docprocessor.domain.document.model.ListMarker
+import com.tosin.docprocessor.domain.document.model.OleObjectInfo
 import com.tosin.docprocessor.domain.document.model.ParsedDocument
 import com.tosin.docprocessor.domain.document.model.Resource
-import com.tosin.docprocessor.domain.document.model.style.ListKind
-import com.tosin.docprocessor.domain.document.model.style.ParagraphStyle as ExportParagraphStyle
-import com.tosin.docprocessor.domain.document.model.style.TextAlignment
-import com.tosin.docprocessor.domain.document.model.style.TextStyle
-import com.tosin.docprocessor.domain.document.model.style.UnderlineKind
-import com.tosin.docprocessor.domain.document.model.style.VerticalAlign
+import com.tosin.docprocessor.domain.document.model.SourceFormat
+import com.tosin.docprocessor.domain.document.model.style.HeaderFooterVariant
+import com.tosin.docprocessor.domain.diagnostics.DiagnosticEvent
+import com.tosin.docprocessor.domain.model.DocumentBreakType
 import com.tosin.docprocessor.domain.model.DocumentElement
 import java.io.File
 import javax.inject.Inject
 
-/** Explicit bridge from the editor's temporary legacy projection to the export model. */
-class LegacyDocumentExportAdapter @Inject constructor() {
-    fun adapt(elements: List<DocumentElement>, source: ParsedDocument = ParsedDocument()): ParsedDocument {
-        val imageIds = sourceImageIds(source.blocks).iterator()
+/**
+ * Explicit bridge from the editor's temporary legacy projection to the export model.
+ *
+ * Keeps section, header/footer and break metadata intact for format writers.
+ * Pure projections live in the [LegacyBlockProjection], [LegacyInlineProjection],
+ * [LegacyStyleProjection] and [LegacyResourceScan] collaborators; this facade
+ * owns orchestration and the reporting boundary.
+ */
+class LegacyDocumentExportAdapter @Inject constructor(
+    private val crashReporter: CrashReporter
+) {
+
+    /** Test/fallback constructor; the reporting sink is intentionally a no-op. */
+    constructor() : this(NoopCrashReporter)
+
+    private val inlineProjection = LegacyInlineProjection()
+    private val styleProjection = LegacyStyleProjection()
+    private val blockProjection = LegacyBlockProjection(inlineProjection, styleProjection)
+    private val resourceScan = LegacyResourceScan()
+
+    /** WF-U14: export faults are reported with stable codes, never raw document text. */
+    fun adapt(elements: List<DocumentElement>, source: ParsedDocument = ParsedDocument()): ParsedDocument =
+        try {
+            adaptUnsafe(elements, source)
+        } catch (failure: Exception) {
+            runCatching {
+                crashReporter.recordNonFatal(
+                    DiagnosticEvent(
+                        kind = DiagnosticEvent.Kind.NON_FATAL,
+                        code = "EXPORT_ADAPT_FAILED",
+                        stage = DiagnosticEvent.Stage.EXPORT,
+                        messageKey = "export.adapt.failed",
+                        stackTrace = runCatching { failure.stackTraceToString() }
+                            .getOrDefault(failure.toString()),
+                        timestamp = System.currentTimeMillis(),
+                        appVersion = "unknown"
+                    )
+                )
+            }
+            throw failure
+        }
+
+    private fun adaptUnsafe(elements: List<DocumentElement>, source: ParsedDocument): ParsedDocument {
+        val imageIds = resourceScan.sourceImageIds(source.blocks).iterator()
         val resources = source.resources.toMutableMap()
+
+        // Rebuild section styles from the editable flat model so page-setup
+        // edits survive export. Source-only fields (ODF master page) are
+        // matched back by section index.
+        val exportSections = elements.filterIsInstance<DocumentElement.Section>().map { section ->
+            val props = section.properties
+            val master = source.sections.firstOrNull { it.index == props.sectionIndex }
+                ?: source.sections.getOrNull(props.sectionIndex - 1)
+                ?: source.sections.getOrNull(props.sectionIndex)
+            styleProjection.sectionStyle(props).copy(masterPageName = master?.masterPageName)
+        }
+
+        var sectionOrdinal = 0
         val blocks = elements.mapNotNull { element ->
             when (element) {
-                is DocumentElement.Paragraph -> BlockNode.Paragraph(
-                    inlines = element.spans.map(::inline),
-                    style = paragraphStyle(element.style),
-                    listMarker = element.listInfo?.let {
-                        ListMarker(
-                            text = element.listLabel ?: it.levelText,
-                            level = it.level,
-                            ordered = it.format?.contains("bullet", ignoreCase = true) != true,
-                            numId = null
-                        )
-                    }
-                )
+                is DocumentElement.Paragraph -> when {
+                    element.exportSuppressed -> null
+                    element.richBlock != null -> element.richBlock
+                    else -> BlockNode.Paragraph(
+                        inlines = element.spans.flatMap(inlineProjection::inline),
+                        style = styleProjection.paragraphStyle(element.style),
+                        listMarker = element.listInfo?.let { blockProjection.listMarker(element.listLabel, it) }
+                    )
+                }
+
                 is DocumentElement.SectionHeader -> BlockNode.Heading(
-                    inlines = listOf(InlineNode.Text(element.text)),
+                    inlines = element.contentSpans().flatMap(inlineProjection::inline),
                     level = element.level,
-                    style = paragraphStyle(element.style)
+                    style = styleProjection.paragraphStyle(element.style),
+                    anchorName = element.anchorName
                 )
-                is DocumentElement.Table -> exportTable(element)
+
+                is DocumentElement.Table -> blockProjection.exportTable(element)
                 is DocumentElement.Image -> {
                     val resourceId = imageIds.takeIf { it.hasNext() }?.next() ?: element.sourceUri
                     if (resourceId == element.sourceUri && !resources.containsKey(resourceId)) {
                         val file = File(element.sourceUri)
                         if (file.isFile) {
                             val bytes = file.readBytes()
-                            val mime = mimeType(file.extension)
+                            val mime = resourceScan.mimeType(file.extension)
                             resources[resourceId] = Resource(
                                 id = resourceId,
                                 logicalUri = file.name,
@@ -57,204 +113,172 @@ class LegacyDocumentExportAdapter @Inject constructor() {
                             )
                         }
                     }
-                    BlockNode.Figure(resourceId = resourceId, altText = element.altText, caption = element.caption?.let { listOf(InlineNode.Text(it)) }.orEmpty())
+                    BlockNode.Figure(
+                        frameStyle = element.frameStyle,
+                        resourceId = resourceId,
+                        altText = element.altText,
+                        caption = element.caption?.let { listOf(InlineNode.Text(it)) }.orEmpty(),
+                        anchorName = element.anchorName
+                    )
                 }
-                is DocumentElement.PageBreak -> BlockNode.PageBreak()
-                is DocumentElement.Section -> source.sections.getOrNull(element.properties.sectionIndex - 1)
-                    ?.let { BlockNode.SectionBreak(it) }
+
+                is DocumentElement.PageBreak -> when (element.kind) {
+                    DocumentBreakType.COLUMN -> BlockNode.Paragraph(
+                        inlines = listOf(InlineNode.Break(BreakKind.COLUMN))
+                    )
+
+                    DocumentBreakType.PAGE -> BlockNode.PageBreak()
+                }
+
+                is DocumentElement.HorizontalRule -> BlockNode.HorizontalRule(element.style)
+
+                is DocumentElement.Section -> {
+                    // The first flat Section element is the initial section —
+                    // its geometry is carried by document.sections, not a
+                    // break. Each later element marks a transition:
+                    //   DOCX/RTF — the break ENDS the previous section, so the
+                    //     sectPr carries the previous section's style.
+                    //   ODT — the marker STARTS the next section (master-page
+                    //     switch), so it carries the next section's style.
+                    sectionOrdinal++
+                    if (sectionOrdinal == 1) {
+                        null
+                    } else {
+                        val style = when (source.sourceFormat) {
+                            SourceFormat.ODT -> exportSections.getOrNull(sectionOrdinal - 1)
+                            else -> exportSections.getOrNull(sectionOrdinal - 2)
+                        } ?: styleProjection.sectionStyle(element.properties)
+                        BlockNode.SectionBreak(style)
+                    }
+                }
+
+                is DocumentElement.Shape -> BlockNode.Shape(
+                    shapeType = element.shapeType,
+                    frameStyle = element.frameStyle,
+                    text = element.text,
+                    points = element.points
+                )
+
+                is DocumentElement.TextBox -> BlockNode.TextBox(
+                    blocks = inlineProjection.textBoxParagraphs(element.spans),
+                    frameStyle = element.frameStyle
+                )
+
+                is DocumentElement.WordArt -> BlockNode.WordArt(
+                    text = element.text,
+                    textStyle = element.textStyle,
+                    frameStyle = element.frameStyle
+                )
+
+                is DocumentElement.Chart -> BlockNode.Chart(
+                    chartType = element.chartType,
+                    title = element.title,
+                    categories = element.categories,
+                    series = element.series,
+                    frameStyle = element.frameStyle
+                )
+
+                is DocumentElement.SmartArt -> BlockNode.SmartArt(
+                    layout = element.layout,
+                    nodes = element.nodes,
+                    connectors = element.connectors,
+                    frameStyle = element.frameStyle
+                )
+
+                is DocumentElement.Icon -> BlockNode.Icon(
+                    iconName = element.iconName,
+                    sourceUri = element.sourceUri,
+                    frameStyle = element.frameStyle
+                )
+
+                is DocumentElement.Equation -> BlockNode.Equation(
+                    latex = element.latex,
+                    linear = element.linear,
+                    omml = element.omml,
+                    sourceUri = element.sourceUri,
+                    frameStyle = element.frameStyle,
+                    caption = element.caption?.let { inlineProjection.textInlines(it) }.orEmpty(),
+                    anchorName = element.anchorName,
+                    numbered = element.numbered,
+                    number = element.number
+                )
+
+                is DocumentElement.Media -> BlockNode.Media(
+                    sourceUri = element.sourceUri,
+                    mimeType = element.mimeType,
+                    caption = element.caption,
+                    frameStyle = element.frameStyle
+                )
+
+                is DocumentElement.EmbeddedObject -> BlockNode.OleObject(
+                    info = OleObjectInfo(
+                        kind = element.info.kind,
+                        programId = element.info.programId,
+                        shapeId = element.info.shapeId,
+                        description = element.info.description
+                    ),
+                    frameStyle = element.frameStyle
+                )
+
                 is DocumentElement.HeaderFooter, is DocumentElement.Note, is DocumentElement.Comment,
                 is DocumentElement.Bookmark, is DocumentElement.Field, is DocumentElement.Metadata,
-                is DocumentElement.Drawing, is DocumentElement.EmbeddedObject -> null
+                is DocumentElement.Drawing -> null
             }
         }
-        return source.copy(blocks = blocks, resources = resources)
-    }
 
-    /**
-     * Converts a [DocumentElement.Table] back to [BlockNode.Table], preserving
-     * rich styling from [DocumentElement.Table.richRows] when available.
-     *
-     * When rich rows are present they take precedence over the flat [DocumentElement.Table.rows]
-     * because they carry cell-level borders, shading, merge metadata, and styled spans.
-     * The flat rows are used as a plain-text fallback when no rich data is available.
-     */
-    private fun exportTable(element: DocumentElement.Table): BlockNode.Table {
-        val hasRich = element.richRows.isNotEmpty() &&
-            element.richRows.size == element.rows.size
-
-        val blockRows = if (hasRich) {
-            element.richRows.mapIndexed { rowIndex, richCells ->
-                val isHeader = element.hasHeader && rowIndex == 0
-                val rowHeightPt = element.rowHeightsPt.getOrElse(rowIndex) { 0f }
-                    .takeIf { it > 0f }?.toDouble()
-                BlockNode.TableRow(
-                    cells = richCells.map { richCell ->
-                        val inlines: List<InlineNode> = if (richCell.spans.isNotEmpty()) {
-                            richCell.spans.map { span -> inline(span) }
-                        } else {
-                            listOf(InlineNode.Text(""))
-                        }
-                        val shading = richCell.backgroundColor?.let { hex ->
-                            com.tosin.docprocessor.domain.document.model.style.Shading(fill = hex)
-                        }
-                        val cellAlignment = when (richCell.horizontalAlignment) {
-                            com.tosin.docprocessor.domain.document.model.style.TextAlignment.END ->
-                                com.tosin.docprocessor.domain.document.model.style.TextAlignment.END
-                            com.tosin.docprocessor.domain.document.model.style.TextAlignment.CENTER ->
-                                com.tosin.docprocessor.domain.document.model.style.TextAlignment.CENTER
-                            else ->
-                                com.tosin.docprocessor.domain.document.model.style.TextAlignment.START
-                        }
-                        val paragraph = BlockNode.Paragraph(
-                            inlines = inlines,
-                            style = ExportParagraphStyle(
-                                alignment = cellAlignment
-                            )
-                        )
-                        BlockNode.TableCell(
-                            blocks = listOf(paragraph),
-                            style = com.tosin.docprocessor.domain.document.model.style.CellStyle(
-                                gridSpan = richCell.colSpan.coerceAtLeast(1),
-                                verticalMerge = when {
-                                    richCell.isCovered -> com.tosin.docprocessor.domain.document.model.style.VerticalMerge.CONTINUE
-                                    richCell.rowSpan > 1 -> com.tosin.docprocessor.domain.document.model.style.VerticalMerge.RESTART
-                                    else -> com.tosin.docprocessor.domain.document.model.style.VerticalMerge.NONE
-                                },
-                                borders = richCell.borders ?: com.tosin.docprocessor.domain.document.model.style.CellBorders(),
-                                shading = shading,
-                                verticalAlign = richCell.verticalAlignment,
-                                margins = richCell.margins
-                            )
-                        )
-                    },
-                    isHeader = isHeader,
-                    heightPoints = rowHeightPt
+        // Rebuild header/footer stories from the editable flat elements so
+        // section scoping and variants survive export. Linked stories emit no
+        // override (WF-K7); rich `blocks` are preserved verbatim so tables,
+        // images and fields inside stories are not lost (WF-K1/K3/K12).
+        val headerFooterStories = elements.filterIsInstance<DocumentElement.HeaderFooter>()
+            .filterNot { it.content.linkedToPrevious }
+            .map { hf ->
+                val content = hf.content
+                val kind =
+                    if (content.kind == LegacyHeaderFooterKind.HEADER) {
+                        HeaderFooterKind.HEADER
+                    } else {
+                        HeaderFooterKind.FOOTER
+                    }
+                val variant = runCatching {
+                    HeaderFooterVariant.valueOf(content.variant.uppercase())
+                }.getOrDefault(HeaderFooterVariant.DEFAULT)
+                val blocks = if (content.blocks.isNotEmpty()) {
+                    content.blocks
+                } else {
+                    val inlines = if (content.fieldOccurrences.isNotEmpty()) {
+                        // Rebuild field nodes from recorded occurrences (WF-K3).
+                        inlineProjection.inlinesWithFields(content)
+                    } else if (content.spans.isNotEmpty()) {
+                        content.spans.flatMap(inlineProjection::inline)
+                    } else {
+                        inlineProjection.textInlines(content.text)
+                    }
+                    listOf(BlockNode.Paragraph(inlines = inlines))
+                }
+                HeaderFooterStory(
+                    kind = kind,
+                    variant = variant,
+                    blocks = blocks,
+                    sectionIndices = content.sectionIndices
                 )
             }
+
+        // ODT switches master pages via paragraph styles, not sectPr — stamp
+        // the current section's master page onto each top-level paragraph.
+        val stampedBlocks = if (source.sourceFormat == SourceFormat.ODT &&
+            exportSections.any { it.masterPageName != null }
+        ) {
+            blockProjection.stampMasterPages(blocks, exportSections.firstOrNull()?.masterPageName)
         } else {
-            // Fallback to flat text rows when richRows is unavailable
-            element.rows.mapIndexed { rowIndex, cells ->
-                val isHeader = element.hasHeader && rowIndex == 0
-                BlockNode.TableRow(
-                    cells = cells.map { value ->
-                        BlockNode.TableCell(
-                            blocks = listOf(BlockNode.Paragraph(listOf(InlineNode.Text(value))))
-                        )
-                    },
-                    isHeader = isHeader
-                )
-            }
+            blocks
         }
 
-        // Build table-level style from metadata
-        val tableBorders = element.metadata.borders
-        val tableShading = element.metadata.shadingColor?.let { hex ->
-            com.tosin.docprocessor.domain.document.model.style.Shading(fill = hex)
-        }
-        val tableStyle = com.tosin.docprocessor.domain.document.model.style.TableStyle(
-            styleId = element.metadata.styleId,
-            borders = tableBorders,
-            shading = tableShading,
-            caption = element.metadata.caption,
-            description = element.metadata.description
+        return source.copy(
+            blocks = stampedBlocks,
+            resources = resources,
+            sections = exportSections.ifEmpty { source.sections },
+            headerFooters = headerFooterStories.ifEmpty { source.headerFooters }
         )
-        val gridColumns = element.gridColumnWidthsPt.map { it.toDouble() }
-
-        return BlockNode.Table(
-            style = tableStyle,
-            gridColumns = gridColumns,
-            rows = blockRows
-        )
-    }
-
-    private fun inline(span: TextSpan): InlineNode {
-        val textStyle = TextStyle(
-            fontAscii = span.fontFamily,
-            fontHAnsi = span.fontFamily,
-            fontSizePoints = span.fontSize?.toDouble(),
-            bold = span.isBold,
-            italic = span.isItalic,
-            underline = if (span.isUnderline) UnderlineKind.SINGLE else UnderlineKind.NONE,
-            strike = span.isStrikethrough,
-            verticalAlign = when {
-                span.isSuperscript -> VerticalAlign.SUPERSCRIPT
-                span.isSubscript -> VerticalAlign.SUBSCRIPT
-                else -> null
-            },
-            color = span.color,
-            highlight = span.highlightColor,
-            caps = span.isAllCaps,
-            smallCaps = span.isSmallCaps,
-            hidden = span.isHidden,
-            language = span.language
-        )
-        val text = InlineNode.Text(span.text, textStyle)
-        val hyperlink = span.hyperlink
-        return if (hyperlink == null) text else InlineNode.Hyperlink(
-            children = listOf(text),
-            target = hyperlink.address,
-            anchorName = hyperlink.anchor,
-            tooltip = hyperlink.tooltip,
-            docLocation = hyperlink.docLocation
-        )
-    }
-
-    private fun paragraphStyle(style: com.tosin.docprocessor.data.parser.internal.models.ParagraphStyle) =
-        ExportParagraphStyle(
-            styleId = style.styleId,
-            styleName = style.styleName,
-            alignment = when (style.alignment) {
-                com.tosin.docprocessor.data.parser.internal.models.ParagraphAlignment.END -> TextAlignment.END
-                com.tosin.docprocessor.data.parser.internal.models.ParagraphAlignment.CENTER -> TextAlignment.CENTER
-                com.tosin.docprocessor.data.parser.internal.models.ParagraphAlignment.JUSTIFIED -> TextAlignment.JUSTIFIED
-                com.tosin.docprocessor.data.parser.internal.models.ParagraphAlignment.DISTRIBUTED -> TextAlignment.DISTRIBUTED
-                else -> TextAlignment.START
-            },
-            indentationStartPoints = style.indentation.left?.div(20.0),
-            indentationEndPoints = style.indentation.right?.div(20.0),
-            firstLineIndentPoints = style.indentation.firstLine?.div(20.0),
-            hangingIndentPoints = style.indentation.hanging?.div(20.0),
-            spaceBeforePoints = style.spacing.before?.div(20.0),
-            spaceAfterPoints = style.spacing.after?.div(20.0),
-            outlineLevel = style.outlineLevel,
-            pageBreakBefore = style.pageBreakBefore,
-            keepNext = style.keepWithNext,
-            keepLines = style.keepLinesTogether
-        )
-
-    private fun sourceImageIds(blocks: List<BlockNode>): List<String> = buildList {
-        lateinit var visitInline: (InlineNode) -> Unit
-        lateinit var visitBlock: (BlockNode) -> Unit
-        visitInline = { node ->
-            when (node) {
-                is InlineNode.Drawing -> node.resourceId?.let(::add)
-                is InlineNode.Span -> node.children.forEach(visitInline)
-                is InlineNode.Hyperlink -> node.children.forEach(visitInline)
-                is InlineNode.TextBox -> node.blocks.forEach(visitBlock)
-                else -> Unit
-            }
-        }
-        visitBlock = { node ->
-            when (node) {
-                is BlockNode.Figure -> node.resourceId?.let(::add)
-                is BlockNode.Paragraph -> node.inlines.forEach(visitInline)
-                is BlockNode.Heading -> node.inlines.forEach(visitInline)
-                is BlockNode.ListBlock -> node.items.forEach { it.blocks.forEach(visitBlock) }
-                is BlockNode.ListItem -> node.blocks.forEach(visitBlock)
-                is BlockNode.Table -> node.rows.forEach { row -> row.cells.forEach { it.blocks.forEach(visitBlock) } }
-                is BlockNode.TextBox -> node.blocks.forEach(visitBlock)
-                else -> Unit
-            }
-        }
-        blocks.forEach(visitBlock)
-    }
-
-    private fun mimeType(extension: String): String? = when (extension.lowercase()) {
-        "png" -> "image/png"
-        "jpg", "jpeg" -> "image/jpeg"
-        "gif" -> "image/gif"
-        "svg" -> "image/svg+xml"
-        "webp" -> "image/webp"
-        else -> null
     }
 }

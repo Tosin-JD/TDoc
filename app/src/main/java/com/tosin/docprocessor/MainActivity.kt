@@ -1,6 +1,8 @@
 package com.tosin.docprocessor
 
 import android.os.Bundle
+import android.content.Intent
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,8 +28,13 @@ class MainActivity : ComponentActivity() {
             val darkTheme = resolveThemeMode(themeMode, systemInDarkTheme)
 
             TDocTheme(darkTheme = darkTheme) {
-                AppRoot()
+                AppRoot(incomingUri = intent?.data)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 }

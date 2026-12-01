@@ -69,6 +69,7 @@ TODO[0-9]*.md
 TASK[0-9]*.md
 REPORT[0-9]*.md
 IMPLEMENTATION_PLAN[0-9]*.md
+TODO[A-Z]*.md
 /TODO
 /TASK
 /REPORT

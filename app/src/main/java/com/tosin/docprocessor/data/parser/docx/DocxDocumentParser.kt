@@ -13,6 +13,7 @@ import com.tosin.docprocessor.data.parser.common.rAttr
 import com.tosin.docprocessor.data.parser.common.wAttr
 import com.tosin.docprocessor.data.parser.common.wFirst
 import com.tosin.docprocessor.data.parser.docx.mapper.DocxBlockMapper
+import com.tosin.docprocessor.data.parser.docx.mapper.DocxChangeMarkers
 import com.tosin.docprocessor.data.parser.docx.mapper.DocxMapContext
 import com.tosin.docprocessor.data.parser.docx.mapper.DocxMetadataMapper
 import com.tosin.docprocessor.data.parser.docx.mapper.DocxSectionMapper
@@ -25,6 +26,8 @@ import com.tosin.docprocessor.data.parser.docx.resolve.DocxNumberingResolver
 import com.tosin.docprocessor.data.parser.docx.resolve.DocxSectionProperties
 import com.tosin.docprocessor.data.parser.docx.resolve.DocxStyleResolver
 import com.tosin.docprocessor.data.parser.docx.resolve.DocxThemeResolver
+import com.tosin.docprocessor.data.parser.util.DefaultZipExtractor
+import com.tosin.docprocessor.domain.document.BlankParagraphPolicy
 import com.tosin.docprocessor.domain.document.ParseResult
 import com.tosin.docprocessor.domain.document.model.BlockNode
 import com.tosin.docprocessor.domain.document.model.NoteKind
@@ -38,7 +41,6 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
-import java.util.zip.ZipInputStream
 
 /**
  * Rich WordprocessingML parser. Produces a [ParsedDocument] plus the temporary
@@ -56,7 +58,28 @@ class DocxDocumentParser(
 
     override suspend fun parseWithReport(inputStream: InputStream): Result<ParseResult> =
         withContext(Dispatchers.IO) {
-            runCatching { parseEntries(entries) }
+            try {
+                Result.success(parseEntries(entries))
+            } catch (failure: ParseException) {
+                Result.failure(failure)
+            } catch (failure: Exception) {
+                // Keep the original failure as the cause and attach whatever
+                // package context is already known so fallback paths can
+                // report *why* rich parsing failed instead of swallowing it.
+                Result.failure(
+                    ParseException(
+                        message = failure.message ?: "Failed to parse DOCX document",
+                        context = ParseErrorContext(
+                            fileName = entries.keys.firstOrNull { it.endsWith("document.xml") },
+                            bytesParsed = entries.values.sumOf { it.size.toLong() },
+                            extra = mapOf(
+                                "diagnostics" to diagnostics.diagnostics.size.toString()
+                            )
+                        ),
+                        cause = failure
+                    )
+                )
+            }
         }
 
     fun parseEntries(entries: Map<String, ByteArray>): ParseResult {
@@ -74,6 +97,22 @@ class DocxDocumentParser(
         val opc = OpcPackage.parse(entries, diagnostics)
         val mainPart = opc.mainDocumentPart()
             ?: throw IllegalArgumentException("Not a valid DOCX: no main document part found")
+
+        // Macro safety: never execute or re-emit active content, but surface it.
+        if (entries.keys.any { it.equals("word/vbaProject.bin", true) }) {
+            diagnostics.warning(
+                "package",
+                "This document contains macros (vbaProject.bin). " +
+                        "Macros are not executed or preserved when saving."
+            )
+        }
+        if (opc.contentTypes.contentTypeFor(mainPart).orEmpty().lowercase().contains("template")) {
+            diagnostics.info(
+                "package",
+                "Opened as a template; saving will produce a regular document."
+            )
+        }
+
         val document = opc.document(mainPart)
             ?: throw IllegalArgumentException("Unable to parse main document part: $mainPart")
         val body = document.documentElement?.firstNs(Ns.W, "body")
@@ -100,7 +139,15 @@ class DocxDocumentParser(
         val blockMapper = DocxBlockMapper(context).also { it.attach(DocxTableMapper(context, it)) }
 
         val bodyBlocks = blockMapper.parseBlocks(body)
-        val grouped = ListBlockGrouper.group(bodyBlocks) { numId ->
+        val normalizedBodyBlocks = BlankParagraphPolicy.normalize(bodyBlocks)
+        val removedBlanks = bodyBlocks.size - normalizedBodyBlocks.size
+        if (removedBlanks > 0) {
+            diagnostics.info(
+                "blank-paragraphs",
+                "Collapsed $removedBlanks redundant empty paragraph(s) during DOCX import"
+            )
+        }
+        val grouped = ListBlockGrouper.group(normalizedBodyBlocks) { numId ->
             numbering.asListStyle(styleId = null, numId = numId)
         }
         val background = document.documentElement?.wFirst("background")
@@ -118,6 +165,7 @@ class DocxDocumentParser(
         }
         // The document-level sectPr closes the final section in flow.
         val blocks = body.wFirst("sectPr")?.let { sectPr ->
+            DocxChangeMarkers.warnUnhandled(sectPr, diagnostics, "w:sectPr")
             grouped + BlockNode.SectionBreak(
                 style = DocxSectionProperties.parse(
                     sectPr, blockMapper.sectionBreakCount + 1, settings.evenAndOddHeaders
@@ -147,11 +195,14 @@ class DocxDocumentParser(
             )
         }
         val headerFooters = sectionMapper.parseHeaderFooters(body, settings)
-        val comments = sectionMapper.parseComments(opc.document("word/comments.xml"))
+        val commentsPart = sectionMapper.commentsPart()
+        val comments = sectionMapper.parseComments(opc.document(commentsPart), commentsPart)
+        val footnotesPart = sectionMapper.footnotesPart()
+        val endnotesPart = sectionMapper.endnotesPart()
         val notes = sectionMapper.parseNotes(
-            opc.document("word/footnotes.xml"), NoteKind.FOOTNOTE, "word/footnotes.xml"
+            opc.document(footnotesPart), NoteKind.FOOTNOTE, footnotesPart
         ) + sectionMapper.parseNotes(
-            opc.document("word/endnotes.xml"), NoteKind.ENDNOTE, "word/endnotes.xml"
+            opc.document(endnotesPart), NoteKind.ENDNOTE, endnotesPart
         )
 
         val metadata = DocxMetadataMapper(opc).parse()
@@ -170,7 +221,7 @@ class DocxDocumentParser(
             sourceFormat = SourceFormat.DOCX,
             diagnostics = diagnostics.diagnostics,
             compatibility = diagnostics.compatibilityLevel(),
-            opaqueParts = preservedParts(opc),
+            opaqueParts = preservedParts(opc, mainPart),
             outline = ParsedDocument.outlineOf(blocksWithBackground)
         )
 
@@ -188,32 +239,56 @@ class DocxDocumentParser(
         path == "[Content_Types].xml" || path.endsWith(".rels") || opc.contentTypes.contentTypeFor(path) != null
     }.toSet()
 
-    private fun preservedParts(opc: OpcPackage): List<OpaquePackagePart> = entries
-        .filterKeys {
-            it.startsWith("word/glossary/") ||
-                (opc.contentTypes.contentTypeFor(it) == null && it != "[Content_Types].xml" && !it.endsWith(".rels"))
+    /**
+     * Package parts the parser does not consume: everything unreachable from
+     * the relationship graph (plus glossary parts, which are preserved as a
+     * unit). Reachability — not content-type presence — decides "unrecognised"
+     * so parts re-emitted by the writer with generated content types still
+     * round-trip as opaque parts (WF-A29).
+     */
+    private fun preservedParts(opc: OpcPackage, mainPart: String): List<OpaquePackagePart> {
+        val reachable = reachableParts(opc, mainPart)
+        return entries
+            .filterKeys { path ->
+                // Active content is never preserved into saves.
+                if (path.equals("word/vbaProject.bin", ignoreCase = true)) return@filterKeys false
+                if (path == "[Content_Types].xml" || path.endsWith(".rels")) return@filterKeys false
+                if (path.startsWith("word/glossary/")) return@filterKeys true
+                path !in reachable
+            }
+            .map { (path, bytes) ->
+                OpaquePackagePart(
+                    path = path,
+                    mimeType = opc.contentTypes.contentTypeFor(path),
+                    bytes = bytes,
+                    role = if (path.startsWith("word/glossary/")) "glossary" else "unrecognised"
+                )
+            }
+    }
+
+    /** Transitive closure of relationship targets seeded from the package root. */
+    private fun reachableParts(opc: OpcPackage, mainPart: String): Set<String> {
+        val reachable = linkedSetOf<String>()
+        val queue = ArrayDeque<String>()
+        queue.add(mainPart)
+        queue.addAll(
+            opc.relationshipsFor("").values
+                .filter { !it.isExternal }
+                .map { it.target }
+        )
+        while (queue.isNotEmpty()) {
+            val part = queue.removeFirst()
+            if (!reachable.add(part)) continue
+            opc.relationshipsFor(part).values
+                .filter { !it.isExternal && it.target in entries }
+                .forEach { queue.add(it.target) }
         }
-        .map { (path, bytes) ->
-            OpaquePackagePart(
-                path = path,
-                mimeType = null,
-                bytes = bytes,
-                role = if (path.startsWith("word/glossary/")) "glossary" else "unrecognised"
-            )
-        }
+        return reachable
+    }
 
     companion object {
-        fun fromBytes(bytes: ByteArray, cacheDir: File? = null): DocxDocumentParser {
-            val entries = linkedMapOf<String, ByteArray>()
-            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory) entries[entry.name] = zip.readBytes()
-                    entry = zip.nextEntry
-                }
-            }
-            return DocxDocumentParser(entries, cacheDir)
-        }
+        fun fromBytes(bytes: ByteArray, cacheDir: File? = null): DocxDocumentParser =
+            DocxDocumentParser(DefaultZipExtractor().extract(ByteArrayInputStream(bytes)), cacheDir)
 
         fun read(inputStream: InputStream, cacheDir: File? = null): DocxDocumentParser =
             fromBytes(inputStream.readBytes(), cacheDir)

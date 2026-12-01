@@ -1,32 +1,21 @@
 package com.tosin.docprocessor.ui.components
 
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.automirrored.filled.Toc
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.FindInPage
-import androidx.compose.material.icons.filled.HorizontalRule
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import com.tosin.docprocessor.domain.document.model.style.SectionBreakType
+import com.tosin.docprocessor.domain.editor.DocumentBreakPolicy
+import com.tosin.docprocessor.domain.model.EditorMode
 import com.tosin.docprocessor.domain.model.ThemeMode
 import com.tosin.docprocessor.domain.model.ViewMode
 import com.tosin.docprocessor.ui.editor.EditorUiState
+import com.tosin.docprocessor.ui.editor.ReferenceSheetKind
 
 /**
  * Editor overflow menu.
  *
- * Display state comes from [uiState]; the theme rows are driven by the resolved
- * app theme ([isDarkTheme] + [themeMode]) and report changes through the theme
- * callbacks instead of mutating editor state.
+ * Display state comes from [uiState]; theme rows report the selected
+ * [ThemeMode] through [onSetThemeMode] instead of mutating editor state.
+ * Menu groups are stateless and receive explicit state plus callbacks.
  */
 @Composable
 fun EditorMoreMenu(
@@ -35,168 +24,113 @@ fun EditorMoreMenu(
     uiState: EditorUiState,
     onViewModeChange: (ViewMode) -> Unit,
     onToggleSuggestChanges: () -> Unit,
-    isDarkTheme: Boolean = false,
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    onSetDarkMode: (Boolean) -> Unit = {},
-    onUseSystemTheme: () -> Unit = {},
+    onSetThemeMode: (ThemeMode) -> Unit = {},
     onToggleStarred: () -> Unit,
     onDocumentOutlineClick: () -> Unit = {},
     onFindReplaceClick: () -> Unit = {},
     onWordCountClick: () -> Unit = {},
     onHorizontalLineClick: () -> Unit = {},
     onMakeCopyClick: () -> Unit = {},
+    /** Legacy share/export hook; also invoked by the print and PDF rows. */
     onShareExportClick: () -> Unit = {},
-    onMoveClick: () -> Unit = {}
+    onMoveClick: () -> Unit = {},
+    onRenameClick: () -> Unit = {},
+    onSaveClick: () -> Unit = {},
+    onSaveAsClick: () -> Unit = {},
+    onExportClick: () -> Unit = {},
+    onToggleFocusMode: () -> Unit = {},
+    onToggleFormattingMarks: () -> Unit = {},
+    onToggleGridlines: () -> Unit = {},
+    onToggleObjectHandles: () -> Unit = {},
+    onToggleRuler: () -> Unit = {},
+    onToggleNavigationPane: () -> Unit = {},
+    onInsertBreak: (DocumentBreakPolicy.BreakKind) -> Unit = {},
+    onInsertSectionBreak: (SectionBreakType) -> Unit = {},
+    canInsertColumnBreak: Boolean = false,
+    onCompareClick: () -> Unit = {},
+    onCopySelectionClick: () -> Unit = {},
+    onCutSelectionClick: () -> Unit = {},
+    onHeadersFootersClick: () -> Unit = {},
+    onPageSetupClick: () -> Unit = {},
+    onPrintClick: () -> Unit = {},
+    onExportPdfClick: () -> Unit = {},
+    onUpdateAllFields: () -> Unit = {},
+    onOpenReferencesSheet: (ReferenceSheetKind) -> Unit = {},
+    onToggleFieldCodes: () -> Unit = {}
 ) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismissRequest
-    ) {
-        DropdownMenuItem(
-            text = { Text("Print Layout") },
-            onClick = {
-                onViewModeChange(
-                    if (uiState.viewMode == ViewMode.MOBILE) ViewMode.PRINT else ViewMode.MOBILE
-                )
-                onDismissRequest()
-            },
-            trailingIcon = {
-                Switch(
-                    checked = uiState.viewMode == ViewMode.PRINT,
-                    onCheckedChange = {
-                        onViewModeChange(if (it) ViewMode.PRINT else ViewMode.MOBILE)
-                        onDismissRequest()
-                    }
-                )
-            }
+    val hasSelection = uiState.activeSelection?.collapsed == false
+    val canEdit = uiState.editorMode == EditorMode.EDIT && !uiState.isReadOnly
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest) {
+        ClipboardAndViewMenuItems(
+            hasSelection = hasSelection,
+            canEdit = canEdit,
+            isReadOnly = uiState.isReadOnly,
+            currentViewMode = uiState.viewMode,
+            onDismissRequest = onDismissRequest,
+            onCopySelectionClick = onCopySelectionClick,
+            onCutSelectionClick = onCutSelectionClick,
+            onViewModeChange = onViewModeChange
         )
-        DropdownMenuItem(
-            text = { Text("Dark Mode") },
-            onClick = {
-                onSetDarkMode(!isDarkTheme)
-                onDismissRequest()
-            },
-            trailingIcon = {
-                Switch(
-                    checked = isDarkTheme,
-                    onCheckedChange = {
-                        onSetDarkMode(it)
-                        onDismissRequest()
-                    }
-                )
-            }
+        AppearanceMenuItems(
+            themeMode = themeMode,
+            onSetThemeMode = onSetThemeMode,
+            onDismissRequest = onDismissRequest
         )
-        DropdownMenuItem(
-            text = { Text("Use system theme") },
-            onClick = {
-                if (themeMode == ThemeMode.SYSTEM) onSetDarkMode(isDarkTheme) else onUseSystemTheme()
-                onDismissRequest()
-            },
-            trailingIcon = {
-                Switch(
-                    checked = themeMode == ThemeMode.SYSTEM,
-                    onCheckedChange = {
-                        if (it) onUseSystemTheme() else onSetDarkMode(isDarkTheme)
-                        onDismissRequest()
-                    }
-                )
-            }
+        NavigationMenuItems(
+            canEdit = canEdit,
+            isReadOnly = uiState.isReadOnly,
+            isFocusMode = uiState.isFocusMode,
+            canInsertColumnBreak = canInsertColumnBreak,
+            onDismissRequest = onDismissRequest,
+            onToggleFocusMode = onToggleFocusMode,
+            onToggleNavigationPane = onToggleNavigationPane,
+            onInsertBreak = onInsertBreak,
+            onInsertSectionBreak = onInsertSectionBreak,
+            onCompareClick = onCompareClick,
+            onPageSetupClick = onPageSetupClick,
+            onHeadersFootersClick = onHeadersFootersClick,
+            onDocumentOutlineClick = onDocumentOutlineClick,
+            onFindReplaceClick = onFindReplaceClick,
+            onWordCountClick = onWordCountClick
         )
-        DropdownMenuItem(
-            text = { Text("Suggest Changes") },
-            onClick = {
-                onToggleSuggestChanges()
-                onDismissRequest()
-            },
-            trailingIcon = {
-                Switch(
-                    checked = uiState.isSuggestChangesEnabled,
-                    onCheckedChange = {
-                        onToggleSuggestChanges()
-                        onDismissRequest()
-                    }
-                )
-            }
+        VisibilityMenuItems(
+            showFormattingMarks = uiState.showFormattingMarks,
+            showTableGridlines = uiState.showTableGridlines,
+            showObjectHandles = uiState.showObjectHandles,
+            showRuler = uiState.showRuler,
+            isSuggestChangesEnabled = uiState.isSuggestChangesEnabled,
+            onDismissRequest = onDismissRequest,
+            onToggleFormattingMarks = onToggleFormattingMarks,
+            onToggleGridlines = onToggleGridlines,
+            onToggleObjectHandles = onToggleObjectHandles,
+            onToggleRuler = onToggleRuler,
+            onToggleSuggestChanges = onToggleSuggestChanges
         )
-        DropdownMenuItem(
-            text = { Text("Document Outline") },
-            onClick = {
-                onDocumentOutlineClick()
-                onDismissRequest()
-            },
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Toc, contentDescription = null) }
+        ReferenceMenuItems(
+            canEdit = canEdit,
+            showFieldCodes = uiState.showFieldCodes,
+            onDismissRequest = onDismissRequest,
+            onHorizontalLineClick = onHorizontalLineClick,
+            onUpdateAllFields = onUpdateAllFields,
+            onOpenReferencesSheet = onOpenReferencesSheet,
+            onToggleFieldCodes = onToggleFieldCodes
         )
-        DropdownMenuItem(
-            text = { Text("Find and replace") },
-            onClick = {
-                onFindReplaceClick()
-                onDismissRequest()
-            },
-            leadingIcon = { Icon(Icons.Default.FindInPage, contentDescription = null) }
-        )
-        DropdownMenuItem(
-            text = { Text("Word count") },
-            onClick = {
-                onWordCountClick()
-                onDismissRequest()
-            },
-            trailingIcon = { Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp)) }
-        )
-        DropdownMenuItem(
-            text = { Text("Horizontal line") },
-            onClick = {
-                onHorizontalLineClick()
-                onDismissRequest()
-            },
-            leadingIcon = { Icon(Icons.Default.HorizontalRule, contentDescription = null) }
-        )
-        DropdownMenuItem(
-            text = { Text("Make a copy") },
-            onClick = {
-                onMakeCopyClick()
-                onDismissRequest()
-            },
-            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) }
-        )
-        DropdownMenuItem(
-            text = { Text("Print / Save as PDF") },
-            onClick = {
-                onShareExportClick()
-                onDismissRequest()
-            },
-            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) }
-        )
-        DropdownMenuItem(
-            text = { Text("Export as PDF") },
-            onClick = {
-                onShareExportClick()
-                onDismissRequest()
-            },
-            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) }
-        )
-        DropdownMenuItem(
-            text = { Text("Move") },
-            onClick = {
-                onMoveClick()
-                onDismissRequest()
-            },
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) }
-        )
-        DropdownMenuItem(
-            text = { Text("Star") },
-            onClick = {
-                onToggleStarred()
-                onDismissRequest()
-            },
-            trailingIcon = {
-                Switch(
-                    checked = uiState.isStarred,
-                    onCheckedChange = {
-                        onToggleStarred()
-                        onDismissRequest()
-                    }
-                )
-            }
+        FileMenuItems(
+            isSaving = uiState.isSaving,
+            isReadOnly = uiState.isReadOnly,
+            isStarred = uiState.isStarred,
+            onDismissRequest = onDismissRequest,
+            onSaveClick = onSaveClick,
+            onSaveAsClick = onSaveAsClick,
+            onRenameClick = onRenameClick,
+            onMakeCopyClick = onMakeCopyClick,
+            onExportPdfClick = onExportPdfClick,
+            onPrintClick = onPrintClick,
+            onShareExportClick = onShareExportClick,
+            onExportClick = onExportClick,
+            onMoveClick = onMoveClick,
+            onToggleStarred = onToggleStarred
         )
     }
 }

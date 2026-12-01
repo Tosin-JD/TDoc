@@ -3,12 +3,17 @@ package com.tosin.docprocessor.data.parser.docx
 import com.tosin.docprocessor.domain.document.model.BlockNode
 import com.tosin.docprocessor.domain.document.model.style.ListKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DocxListMappingTest {
 
-    private fun entries(documentXml: String, numberingXml: String? = null): Map<String, ByteArray> {
+    private fun entries(
+        documentXml: String,
+        numberingXml: String? = null,
+        stylesXml: String? = null
+    ): Map<String, ByteArray> {
         val map = linkedMapOf(
             "[Content_Types].xml" to """
                 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -25,6 +30,7 @@ class DocxListMappingTest {
             "word/document.xml" to documentXml.toByteArray()
         )
         if (numberingXml != null) map["word/numbering.xml"] = numberingXml.toByteArray()
+        if (stylesXml != null) map["word/styles.xml"] = stylesXml.toByteArray()
         return map
     }
 
@@ -167,5 +173,124 @@ class DocxListMappingTest {
         assertEquals(2, list.items.size)
         assertEquals("5.", list.items[0].marker?.text)
         assertEquals("6.", list.items[1].marker?.text)
+    }
+
+    @Test
+    fun `level indentation and hanging come from lvl pPr ind`() {
+        val numbering = """
+            <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:abstractNum w:abstractNumId="7">
+                <w:lvl w:ilvl="0">
+                  <w:start w:val="1"/>
+                  <w:numFmt w:val="bullet"/>
+                  <w:lvlText w:val="•"/>
+                  <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
+                </w:lvl>
+                <w:lvl w:ilvl="1">
+                  <w:start w:val="1"/>
+                  <w:numFmt w:val="bullet"/>
+                  <w:lvlText w:val="◦"/>
+                </w:lvl>
+              </w:abstractNum>
+              <w:num w:numId="42"><w:abstractNumId w:val="7"/></w:num>
+            </w:numbering>
+        """.trimIndent()
+        val xml = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                ${numberedParagraph(0, "indented")}
+                ${numberedParagraph(1, "nested")}
+              </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val result = DocxDocumentParser(entries(xml, numbering)).parseEntries(entries(xml, numbering))
+
+        val list = result.document.blocks.single() as BlockNode.ListBlock
+        val top = list.items[0].marker!!
+        val nested = list.items[0].blocks.filterIsInstance<BlockNode.ListBlock>().single()
+        val nestedItem = nested.items[0].marker!!
+        // 720 twips = 36 pt authored indent; 360 twips = 18 pt hanging.
+        assertEquals(36.0, top.indentPoints!!, 0.001)
+        assertEquals(18.0, top.indentHangingPoints!!, 0.001)
+        // Level without authored ind keeps a null (heuristic fallback) value.
+        assertNull(nestedItem.indentPoints)
+    }
+
+    @Test
+    fun `level rPr marker styling reaches the list marker`() {
+        val numbering = """
+            <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:abstractNum w:abstractNumId="7">
+                <w:lvl w:ilvl="0">
+                  <w:start w:val="1"/>
+                  <w:numFmt w:val="bullet"/>
+                  <w:lvlText w:val="•"/>
+                  <w:rPr>
+                    <w:color w:val="FF0000"/>
+                    <w:b/>
+                    <w:i w:val="0"/>
+                  </w:rPr>
+                </w:lvl>
+              </w:abstractNum>
+              <w:num w:numId="42"><w:abstractNumId w:val="7"/></w:num>
+            </w:numbering>
+        """.trimIndent()
+        val xml = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>${numberedParagraph(0, "styled")}</w:body>
+            </w:document>
+        """.trimIndent()
+
+        val result = DocxDocumentParser(entries(xml, numbering)).parseEntries(entries(xml, numbering))
+
+        val list = result.document.blocks.single() as BlockNode.ListBlock
+        val marker = list.items[0].marker!!
+        assertEquals("FF0000", marker.markerColor)
+        assertEquals(true, marker.markerBold)
+        assertEquals(false, marker.markerItalic)
+    }
+
+    @Test
+    fun `style-linked numbering honours the style ilvl`() {
+        val numbering = """
+            <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:abstractNum w:abstractNumId="7">
+                <w:lvl w:ilvl="0">
+                  <w:start w:val="1"/>
+                  <w:numFmt w:val="decimal"/>
+                  <w:lvlText w:val="%1."/>
+                </w:lvl>
+                <w:lvl w:ilvl="1">
+                  <w:start w:val="1"/>
+                  <w:numFmt w:val="lowerLetter"/>
+                  <w:lvlText w:val="%2."/>
+                </w:lvl>
+              </w:abstractNum>
+              <w:num w:numId="42"><w:abstractNumId w:val="7"/></w:num>
+            </w:numbering>
+        """.trimIndent()
+        val styles = """
+            <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:style w:type="paragraph" w:styleId="ListPara">
+                <w:name w:val="List Paragraph"/>
+                <w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="42"/></w:numPr></w:pPr>
+              </w:style>
+            </w:styles>
+        """.trimIndent()
+        val xml = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:p><w:pPr><w:pStyle w:val="ListPara"/></w:pPr><w:r><w:t>styled item</w:t></w:r></w:p>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val result = DocxDocumentParser(entries(xml, numbering, styles)).parseEntries(entries(xml, numbering, styles))
+
+        val list = result.document.blocks.single() as BlockNode.ListBlock
+        val marker = list.items[0].marker!!
+        assertEquals(1, marker.level)
+        assertEquals("a.", marker.text)
     }
 }

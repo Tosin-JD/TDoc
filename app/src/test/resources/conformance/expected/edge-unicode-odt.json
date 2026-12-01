@@ -1,0 +1,22 @@
+{
+  "blockCount": 1,
+  "noteCount": 0,
+  "format": "ODT",
+  "parseError": "",
+  "textLength": 18,
+  "packagePartCount": 4,
+  "opaqueNodeCount": 0,
+  "mediaPartCount": 0,
+  "commentCount": 0,
+  "styleIds": [],
+  "diagnostics": [],
+  "textHash": "a59f62e4c21e3ad030abc990000096bac5005abee471d4935b5867d8e693f87d",
+  "sectionCount": 0,
+  "resourceCount": 0,
+  "compatibility": "RENDERED_SUPPORTED",
+  "elementTypeCounts": {
+    "Text": 1,
+    "Paragraph": 1
+  },
+  "headerFooterCount": 0
+}

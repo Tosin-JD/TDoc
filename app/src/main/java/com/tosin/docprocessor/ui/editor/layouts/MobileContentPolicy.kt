@@ -25,6 +25,15 @@ object MobileContentPolicy {
         is DocumentElement.SectionHeader -> element.text.isNotBlank()
         is DocumentElement.Drawing -> true
         is DocumentElement.EmbeddedObject -> true
+        is DocumentElement.Shape,
+        is DocumentElement.TextBox,
+        is DocumentElement.WordArt,
+        is DocumentElement.Chart,
+        is DocumentElement.SmartArt,
+        is DocumentElement.Icon,
+        is DocumentElement.Equation,
+        is DocumentElement.Media,
+        is DocumentElement.HorizontalRule -> true
 
         is DocumentElement.Section,
         is DocumentElement.PageBreak,

@@ -30,6 +30,25 @@ object Ns {
     const val CUST = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
     const val VT = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
 
+    // Strict OOXML (ISO/IEC 29500 Strict) namespace URIs. The purl.oclc.org
+    // variants carry identical local names; accessors canonicalize them to the
+    // transitional constants above so parsers need no per-call-site branching.
+    const val W_STRICT = "http://purl.oclc.org/ooxml/wordprocessingml/main"
+    const val R_STRICT = "http://purl.oclc.org/ooxml/officeDocument/relationships"
+    const val A_STRICT = "http://purl.oclc.org/ooxml/drawingml/main"
+    const val WP_STRICT = "http://purl.oclc.org/ooxml/wordprocessingDrawing"
+    const val PIC_STRICT = "http://purl.oclc.org/ooxml/drawingml/picture"
+    const val M_STRICT = "http://purl.oclc.org/ooxml/officeDocument/math"
+
+    // WordprocessingML extension namespaces (comments/people/revisions).
+    const val W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+    const val W15 = "http://schemas.microsoft.com/office/word/2012/wordml"
+    const val W16CID = "http://schemas.microsoft.com/office/word/2016/wordml/cid"
+    const val W16CEX = "http://schemas.microsoft.com/office/word/2018/wordml/cex"
+
+    /** `asvg:` SVG blip extension used inside `a:extLst` (D-04). */
+    const val ASVG = "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
+
     // OpenDocument
     const val OFFICE = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
     const val TEXT = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
@@ -49,8 +68,41 @@ object Ns {
 
 fun Node.namespace(): String? = namespaceURI
 
+/**
+ * Canonical namespace URI: Strict OOXML (`purl.oclc.org`) URIs map onto their
+ * transitional equivalents so `matchesNs`/`attrNs` treat both dialects alike.
+ * Unrelated namespaces pass through unchanged.
+ */
+fun canonicalNs(uri: String?): String? = when (uri) {
+    Ns.W_STRICT -> Ns.W
+    Ns.R_STRICT -> Ns.R
+    Ns.A_STRICT -> Ns.A
+    Ns.WP_STRICT -> Ns.WP
+    Ns.PIC_STRICT -> Ns.PIC
+    Ns.M_STRICT -> Ns.M
+    else -> uri
+}
+
+/** All URI spellings an attribute/element lookup should try for [uri]. */
+private fun nsAliases(uri: String): List<String> = when (uri) {
+    Ns.W -> listOf(Ns.W, Ns.W_STRICT)
+    Ns.R -> listOf(Ns.R, Ns.R_STRICT)
+    Ns.A -> listOf(Ns.A, Ns.A_STRICT)
+    Ns.WP -> listOf(Ns.WP, Ns.WP_STRICT)
+    Ns.PIC -> listOf(Ns.PIC, Ns.PIC_STRICT)
+    Ns.M -> listOf(Ns.M, Ns.M_STRICT)
+    Ns.W_STRICT -> listOf(Ns.W_STRICT, Ns.W)
+    Ns.R_STRICT -> listOf(Ns.R_STRICT, Ns.R)
+    Ns.A_STRICT -> listOf(Ns.A_STRICT, Ns.A)
+    Ns.WP_STRICT -> listOf(Ns.WP_STRICT, Ns.WP)
+    Ns.PIC_STRICT -> listOf(Ns.PIC_STRICT, Ns.PIC)
+    Ns.M_STRICT -> listOf(Ns.M_STRICT, Ns.M)
+    else -> listOf(uri)
+}
+
 fun Element.matchesNs(namespaceUri: String, local: String): Boolean =
-    namespaceURI == namespaceUri && (localName ?: nodeName.substringAfter(':', nodeName)) == local
+    canonicalNs(namespaceURI) == canonicalNs(namespaceUri) &&
+            (localName ?: nodeName.substringAfter(':', nodeName)) == local
 
 fun Element.elementsNs(namespaceUri: String, local: String): List<Element> {
     val output = mutableListOf<Element>()
@@ -81,8 +133,13 @@ fun Element.descendantsNs(namespaceUri: String, local: String): List<Element> {
     return output
 }
 
-fun Element.attrNs(namespaceUri: String, local: String): String? =
-    getAttributeNS(namespaceUri, local).takeIf { it.isNotEmpty() }
+fun Element.attrNs(namespaceUri: String, local: String): String? {
+    for (uri in nsAliases(namespaceUri)) {
+        val value = getAttributeNS(uri, local)
+        if (value.isNotEmpty()) return value
+    }
+    return null
+}
 
 /** WordprocessingML convenience accessors. */
 fun Element.w(local: String): List<Element> = elementsNs(Ns.W, local)

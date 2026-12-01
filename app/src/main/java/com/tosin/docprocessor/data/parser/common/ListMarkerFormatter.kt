@@ -13,7 +13,7 @@ package com.tosin.docprocessor.data.parser.common
 object ListMarkerFormatter {
 
     enum class NumberFormat {
-        DECIMAL, DECIMAL_ZERO, UPPER_LETTER, LOWER_LETTER, UPPER_ROMAN, LOWER_ROMAN, BULLET, NONE
+        DECIMAL, DECIMAL_ZERO, UPPER_LETTER, LOWER_LETTER, UPPER_ROMAN, LOWER_ROMAN, ORDINAL_TEXT, BULLET, NONE
     }
 
     /** Maximum nesting depth supported by either format (Word allows 9 levels). */
@@ -34,6 +34,7 @@ object ListMarkerFormatter {
             "lowerletter" -> NumberFormat.LOWER_LETTER
             "upperroman" -> NumberFormat.UPPER_ROMAN
             "lowerroman" -> NumberFormat.LOWER_ROMAN
+            "ordinaltext", "ordinal" -> NumberFormat.ORDINAL_TEXT
             "bullet" -> NumberFormat.BULLET
             "none" -> NumberFormat.NONE
             // ODF `text:num-format` uses single case-sensitive letters.
@@ -57,6 +58,7 @@ object ListMarkerFormatter {
             NumberFormat.UPPER_LETTER -> toLetters(n, lowercase = false)
             NumberFormat.LOWER_ROMAN -> toRoman(n).lowercase()
             NumberFormat.UPPER_ROMAN -> toRoman(n)
+            NumberFormat.ORDINAL_TEXT -> toOrdinalWords(n)
             NumberFormat.BULLET, NumberFormat.NONE -> n.toString()
         }
     }
@@ -115,5 +117,39 @@ object ListMarkerFormatter {
             }
         }
         return builder.toString()
+    }
+
+    private val ONES = listOf(
+        "", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+        "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+        "seventeen", "eighteen", "nineteen"
+    )
+    private val TENS = listOf(
+        "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"
+    )
+
+    private fun toOrdinalWords(value: Int): String {
+        val n = value.coerceAtLeast(0)
+        if (n == 0) return "zeroth"
+        val base = when {
+            n < 20 -> ONES[n]
+            n < 100 -> {
+                val tens = TENS[n / 10]
+                val rest = n % 10
+                if (rest == 0) "$tens-th" else "$tens-${ONES[rest]}"
+            }
+            else -> n.toString()
+        }
+        return when {
+            base.endsWith("one") -> "${base.dropLast(3)}first"
+            base.endsWith("two") -> "${base.dropLast(3)}second"
+            base.endsWith("three") -> "${base.dropLast(5)}third"
+            base.endsWith("five") -> "${base.dropLast(4)}fifth"
+            base.endsWith("eight") -> "${base.dropLast(5)}eighth"
+            base.endsWith("nine") -> "${base.dropLast(4)}ninth"
+            base.endsWith("twelve") -> "${base.dropLast(6)}twelfth"
+            base.endsWith("y-th") -> "${base.dropLast(4)}ieth"
+            else -> "${base}th"
+        }
     }
 }

@@ -32,7 +32,23 @@ data class ParagraphStyle(
     val masterPageName: String? = null,
     val borders: List<Border> = emptyList(),
     val shading: Shading? = null,
-    val defaultRunStyle: TextStyle? = null
+    /** Suppress repeated before/after spacing between same-style paragraphs. */
+    val contextualSpacing: Boolean? = null,
+    val beforeAutospacing: Boolean? = null,
+    val afterAutospacing: Boolean? = null,
+    /** Explicit automatic-hyphenation opt-in; null means inherit/default. */
+    val autoHyphenate: Boolean? = null,
+    /** Hyphenation suppression zone measured from the line end, in points. */
+    val hyphenationZonePoints: Double? = null,
+    /** `w:snapToGrid` — snap lines to the document grid (P-05); null = inherit. */
+    val snapToGrid: Boolean? = null,
+    val defaultRunStyle: TextStyle? = null,
+    /** Paragraph direction token (`rtl`/`ltr`/`auto`); null = unspecified. */
+    val direction: String? = null,
+    /** Linked character style id for `w:link` (WF-E16). */
+    val linkedStyleId: String? = null,
+    val uiPriority: Int? = null,
+    val qFormat: Boolean? = null
 ) {
     fun mergedWith(other: ParagraphStyle): ParagraphStyle = ParagraphStyle(
         styleId = other.styleId ?: styleId,
@@ -57,6 +73,13 @@ data class ParagraphStyle(
         masterPageName = other.masterPageName ?: masterPageName,
         borders = if (other.borders.isNotEmpty()) other.borders else borders,
         shading = other.shading ?: shading,
+        contextualSpacing = other.contextualSpacing ?: contextualSpacing,
+        beforeAutospacing = other.beforeAutospacing ?: beforeAutospacing,
+        afterAutospacing = other.afterAutospacing ?: afterAutospacing,
+        autoHyphenate = other.autoHyphenate ?: autoHyphenate,
+        hyphenationZonePoints = other.hyphenationZonePoints ?: hyphenationZonePoints,
+        snapToGrid = other.snapToGrid ?: snapToGrid,
+        direction = other.direction ?: direction,
         defaultRunStyle = when {
             defaultRunStyle == null -> other.defaultRunStyle
             other.defaultRunStyle == null -> defaultRunStyle

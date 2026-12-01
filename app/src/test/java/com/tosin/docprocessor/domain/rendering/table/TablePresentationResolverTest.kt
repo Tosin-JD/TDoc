@@ -149,6 +149,11 @@ class TablePresentationResolverTest {
     @Test
     fun `banding regions alternate by row parity`() {
         val style = TableStyle(
+            look = com.tosin.docprocessor.domain.document.model.style.TableLookFlags(
+                firstRow = false,
+                firstColumn = false,
+                noHorizontalBanding = false
+            ),
             regions = mapOf(
                 TableRegion.BAND1_HORIZONTAL to TableRegionStyle(shading = Shading(fill = "111111")),
                 TableRegion.BAND2_HORIZONTAL to TableRegionStyle(shading = Shading(fill = "222222"))

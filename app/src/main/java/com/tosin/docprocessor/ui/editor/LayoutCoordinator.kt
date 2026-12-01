@@ -18,7 +18,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val LAYOUT_DEBOUNCE_MS = 100L
+/**
+ * TODO2 Phase 2 removed the pagination debounce: cancellations plus generation
+ * checks already discard stale passes. Tests may still set a positive value to
+ * exercise debounce coalescing explicitly.
+ */
+private const val LAYOUT_DEBOUNCE_MS = 0L
 
 /**
  * Coordinates document pagination, page windowing, and layout engine updates.
@@ -47,7 +52,7 @@ class LayoutCoordinator(
     var tocRefreshAfterLayout: Boolean = false
 
     init {
-        session.onMutation = { requestLayout() }
+        session.onMutation = { requestLayout(changedElementIndex = session.editIndex.value) }
     }
 
     /** Installs the layout engine and triggers the first layout pass. */
@@ -65,14 +70,18 @@ class LayoutCoordinator(
         requestLayout(force = true)
     }
 
-    /** Debounced, cancellable layout request. Stale generations are discarded. */
-    fun requestLayout(force: Boolean = false) {
+    /**
+     * Cancellable layout request. When [changedElementIndex] is supplied by the
+     * mutation funnel the engine can take the incremental path directly; stale
+     * generations are still discarded. Tests can re-enable a positive debounce.
+     */
+    fun requestLayout(force: Boolean = false, changedElementIndex: Int? = null) {
         val engine = layoutEngine
         if (force) engine.invalidate()
         val data = DocumentData(
             id = session.currentDocument.value?.id.orEmpty(),
             filename = session.currentDocument.value?.filename.orEmpty(),
-            content = session.documentElements,
+            content = session.documentElements.toList(),
             format = session.currentDocument.value?.format.orEmpty()
         )
         val dimensions = dimensionsFor(data)
@@ -81,17 +90,29 @@ class LayoutCoordinator(
 
         layoutJob?.cancel()
         layoutJob = scope.launch {
-            if (!force && previousData != null) delay(layoutDebounceMs)
+            if (!force && previousData != null && layoutDebounceMs > 0L) delay(layoutDebounceMs)
             if (generation != layoutGeneration) return@launch
 
             val snapshot = withContext(Dispatchers.Default) {
-                engine.update(
-                    previous = layoutSnapshot,
-                    previousData = previousData,
-                    currentData = data,
-                    dimensions = dimensions,
-                    isDarkMode = layoutIsDarkMode
-                )
+                val editHint = if (!force && previousData != null) changedElementIndex else null
+                if (editHint != null) {
+                    engine.updateAfterEdit(
+                        previous = layoutSnapshot,
+                        previousData = previousData,
+                        currentData = data,
+                        dimensions = dimensions,
+                        changedElementIndex = editHint,
+                        isDarkMode = layoutIsDarkMode
+                    )
+                } else {
+                    engine.update(
+                        previous = layoutSnapshot,
+                        previousData = previousData,
+                        currentData = data,
+                        dimensions = dimensions,
+                        isDarkMode = layoutIsDarkMode
+                    )
+                }
             }
             if (generation != layoutGeneration) return@launch
 

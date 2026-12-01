@@ -17,4 +17,5 @@ fun FontFamilyKey.toComposeFontFamily(): FontFamily = when (this) {
     FontFamilyKey.SANS_SERIF, FontFamilyKey.DEFAULT, FontFamilyKey.CARLITO, FontFamilyKey.LIBERATION_SANS -> FontFamily.SansSerif
     FontFamilyKey.LIBERATION_SERIF -> FontFamily.Serif
     FontFamilyKey.DEJAVU_MONO -> FontFamily.Monospace
+    FontFamilyKey.SYMBOL_FALLBACK -> FontFamily.SansSerif
 }

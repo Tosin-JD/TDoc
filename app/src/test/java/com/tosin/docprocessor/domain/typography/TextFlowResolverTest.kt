@@ -67,4 +67,57 @@ class TextFlowResolverTest {
         )
         assertEquals(16f * TextFlowResolver.NATURAL_RATIO * TextFlowResolver.DEFAULT_MULTIPLIER, effective, 0.001f)
     }
+
+    @Test
+    fun `auto 240 is floored to at least 1_4x font size`() {
+        val effective = resolver.effectiveLineHeightPt(
+            spacing = ParagraphSpacing(line = 240, lineRule = LineSpacingRule.AUTO),
+            baseFontSizePt = 11f,
+            maxFontSizePt = 16f
+        )
+        assertTrue(effective >= 16f * 1.4f)
+    }
+
+    @Test
+    fun `exact 240 twips on 16pt run is floored`() {
+        val effective = resolver.effectiveLineHeightPt(
+            spacing = ParagraphSpacing(line = 240, lineRule = LineSpacingRule.EXACT),
+            baseFontSizePt = 11f,
+            maxFontSizePt = 16f
+        )
+        assertTrue(effective >= 16f * TextFlowResolver.MIN_LINE_RATIO)
+    }
+
+    @Test
+    fun `atLeast below floor is raised`() {
+        val effective = resolver.effectiveLineHeightPt(
+            spacing = ParagraphSpacing(line = 240, lineRule = LineSpacingRule.AT_LEAST),
+            baseFontSizePt = 11f,
+            maxFontSizePt = 16f
+        )
+        assertTrue(effective >= 16f * TextFlowResolver.MIN_LINE_RATIO)
+    }
+
+    @Test
+    fun `floor scales with the tallest run not the base size`() {
+        val effective = resolver.effectiveLineHeightPt(
+            spacing = ParagraphSpacing(line = 240, lineRule = LineSpacingRule.AUTO),
+            baseFontSizePt = 11f,
+            maxFontSizePt = 28f
+        )
+        assertTrue(effective >= 28f * TextFlowResolver.MIN_LINE_RATIO)
+    }
+
+    @Test
+    fun `resolved height overload shares the same floor`() {
+        val spacing = ParagraphSpacing(line = 120, lineRule = LineSpacingRule.AUTO)
+        val bySpacing = resolver.effectiveLineHeightPt(spacing, 11f, 16f)
+        val byResolved = resolver.effectiveLineHeightPt(
+            resolved = resolver.resolveLineHeight(spacing),
+            baseFontSizePt = 11f,
+            maxFontSizePt = 16f
+        )
+        assertEquals(bySpacing, byResolved, 0.001f)
+        assertTrue(byResolved >= 16f * TextFlowResolver.MIN_LINE_RATIO)
+    }
 }

@@ -77,7 +77,7 @@ object ListBlockGrouper {
             if (marker.level == baseLevel) {
                 flushNested()
                 items += BlockNode.ListItem(
-                    blocks = listOf(paragraph),
+                    blocks = listOf(paragraph.copy(listMarker = null)),
                     marker = marker,
                     anchor = paragraph.anchor
                 )

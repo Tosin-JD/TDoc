@@ -1,5 +1,6 @@
 package com.tosin.docprocessor.data.parser.util
 
+import com.tosin.docprocessor.data.parser.docx.DocxPackage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -43,6 +44,29 @@ class OfficePackageSafetyTest {
         val xml = """<!DOCTYPE root [<!ENTITY injected SYSTEM "file:///not-allowed">]><root>&injected;</root>"""
 
         assertThrows(Exception::class.java) { SecureXml.parse(xml.toByteArray()) }
+    }
+
+    @Test
+    fun `docx package reader uses the bounded extractor`() {
+        val archive = zipOf("word/document.xml" to "<document/>".toByteArray())
+
+        assertEquals("<document/>", DocxPackage.from(archive).text("word/document.xml"))
+    }
+
+    @Test
+    fun `docx package reader rejects unsafe paths`() {
+        val archive = zipOf("../word/document.xml" to byteArrayOf(1))
+
+        assertThrows(IllegalArgumentException::class.java) { DocxPackage.from(archive) }
+    }
+
+    @Test
+    fun `shared limits are used by the extractor defaults`() {
+        val limits = ZipLimits()
+
+        assertEquals(OfficePackageLimits.MAX_ENTRIES, limits.maxEntries)
+        assertEquals(OfficePackageLimits.MAX_ENTRY_BYTES, limits.maxEntryBytes)
+        assertEquals(OfficePackageLimits.MAX_TOTAL_BYTES, limits.maxTotalBytes)
     }
 
     private fun zipOf(vararg entries: Pair<String, ByteArray>): ByteArray {

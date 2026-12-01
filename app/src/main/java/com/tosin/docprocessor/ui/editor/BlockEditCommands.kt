@@ -2,8 +2,6 @@ package com.tosin.docprocessor.ui.editor
 
 import com.tosin.docprocessor.data.parser.internal.models.SectionProperties
 import com.tosin.docprocessor.domain.document.model.BlockNode
-import com.tosin.docprocessor.domain.editor.DocumentEditCommands
-import com.tosin.docprocessor.domain.editor.DraftBlockKind
 import com.tosin.docprocessor.domain.editor.HorizontalRulePolicy
 import com.tosin.docprocessor.domain.editor.SectionEditPolicy
 import com.tosin.docprocessor.domain.model.DocumentElement
@@ -26,20 +24,6 @@ class BlockEditCommands(
 
             else -> false
         }
-    }
-
-    fun insertDraftBlock(kind: DraftBlockKind, afterIndex: Int) {
-        val elements = session.documentElements
-        val next = when (kind) {
-            DraftBlockKind.PARAGRAPH -> DocumentEditCommands.insertParagraph(elements, afterIndex)
-            DraftBlockKind.HEADING -> DocumentEditCommands.insertHeading(elements, afterIndex)
-            DraftBlockKind.LIST_ITEM -> DocumentEditCommands.insertListItem(elements, afterIndex)
-            DraftBlockKind.TABLE -> DocumentEditCommands.insertTablePlaceholder(elements, afterIndex)
-            DraftBlockKind.IMAGE,
-            DraftBlockKind.OBJECT,
-            DraftBlockKind.OTHER -> DocumentEditCommands.insertImagePlaceholder(elements, afterIndex)
-        }
-        session.applyDraftMutation(next, "insert ${kind.name.lowercase()}")
     }
 
     /** Inserts a horizontal rule after the active/selected block (WF-O4). */

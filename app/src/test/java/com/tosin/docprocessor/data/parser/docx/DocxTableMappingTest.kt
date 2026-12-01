@@ -97,6 +97,27 @@ class DocxTableMappingTest {
     """
 
     @Test
+    fun `omitted table borders and shading remain absent`() {
+        val xml = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body><w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/></w:tblPr>
+                <w:tr><w:tc><w:p><w:r><w:t>plain</w:t></w:r></w:p></w:tc></w:tr>
+              </w:tbl></w:body>
+            </w:document>
+        """.trimIndent()
+        val packageEntries = entries(xml)
+        val result = DocxDocumentParser(packageEntries).parseEntries(packageEntries)
+        val table = result.document.blocks.filterIsInstance<BlockNode.Table>().single()
+        val presentation = com.tosin.docprocessor.domain.rendering.table.TablePresentationResolver
+            .resolve(table)
+
+        assertFalse(table.style.borders.hasAny())
+        assertEquals(null, table.style.shading)
+        assertEquals(null, presentation.rows.single().cells.single().shading)
+        assertFalse(presentation.rows.single().cells.single().paintBorders.hasAny())
+    }
+
+    @Test
     fun `tcPr is never reported as an unsupported opaque block`() {
         val result = DocxDocumentParser(entries(documentWithTable))
             .parseEntries(entries(documentWithTable))
@@ -105,7 +126,7 @@ class DocxTableMappingTest {
         assertFalse(
             result.diagnostics.any {
                 it.severity == ParseDiagnostic.Severity.WARNING &&
-                    it.construct?.contains("tcPr", ignoreCase = true) == true
+                        it.construct?.contains("tcPr", ignoreCase = true) == true
             }
         )
 
@@ -148,7 +169,42 @@ class DocxTableMappingTest {
     }
 
     @Test
-    fun `table style basedOn inherits borders and inside rules`() {
+    fun `hMerge without val continues the previous horizontal merge`() {
+        val document = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:tbl>
+                  <w:tr>
+                    <w:tc>
+                      <w:tcPr><w:hMerge w:val="restart"/></w:tcPr>
+                      <w:p><w:r><w:t>anchor</w:t></w:r></w:p>
+                    </w:tc>
+                    <w:tc>
+                      <w:tcPr><w:hMerge/></w:tcPr>
+                      <w:p><w:r><w:t>covered</w:t></w:r></w:p>
+                    </w:tc>
+                    <w:tc>
+                      <w:p><w:r><w:t>plain</w:t></w:r></w:p>
+                    </w:tc>
+                  </w:tr>
+                </w:tbl>
+              </w:body>
+            </w:document>
+        """
+        val map = entries(document)
+        val result = DocxDocumentParser(map).parseEntries(map)
+
+        val table = result.document.blocks.filterIsInstance<BlockNode.Table>().single()
+        val cells = table.rows.single().cells
+        // `<w:hMerge/>` with no w:val is "continue" per ECMA-376, so the bare
+        // element merges into the restart anchor (gridSpan 2) instead of
+        // opening a second span.
+        assertEquals(2, cells.size)
+        assertEquals(2, cells[0].style.gridSpan)
+    }
+
+    @Test
+    fun `table style basedOn inherits explicit borders and inside rules`() {
         val styles = """
             <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
               <w:style w:type="table" w:styleId="TableGrid">
@@ -191,7 +247,7 @@ class DocxTableMappingTest {
         val result = DocxDocumentParser(entries).parseEntries(entries)
 
         val table = result.content.filterIsInstance<DocumentElement.Table>().single()
-        // Outer borders inherited from the TableGrid parent style.
+        // Explicit outer borders inherited from the TableGrid parent style.
         assertEquals("single", table.metadata.borders.top?.style)
         assertEquals(0.5, table.metadata.borders.top?.widthPoints ?: 0.0, 0.01)
         // insideH/insideV survive the basedOn chain into the presentation.
@@ -205,5 +261,140 @@ class DocxTableMappingTest {
         assertNotNull(cell?.paintBorders?.bottom)
         assertNotNull(cell?.paintBorders?.left)
         assertNull(cell?.paintBorders?.right)
+    }
+
+    @Test
+    fun `tblW tcW types tblLayout and row rules are parsed`() {
+        val document = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:tbl>
+                  <w:tblPr>
+                    <w:tblW w:w="4000" w:type="pct"/>
+                    <w:tblLayout w:type="fixed"/>
+                  </w:tblPr>
+                  <w:tblGrid>
+                    <w:gridCol w:w="2000"/>
+                    <w:gridCol w:w="2000"/>
+                  </w:tblGrid>
+                  <w:tr>
+                    <w:trPr>
+                      <w:tblHeader/>
+                      <w:trHeight w:val="400" w:hRule="exact"/>
+                      <w:cantSplit/>
+                    </w:trPr>
+                    <w:tc>
+                      <w:tcPr><w:tcW w:w="3000" w:type="pct"/></w:tcPr>
+                      <w:p><w:r><w:t>h</w:t></w:r></w:p>
+                    </w:tc>
+                    <w:tc><w:p><w:r><w:t>i</w:t></w:r></w:p></w:tc>
+                  </w:tr>
+                  <w:tr>
+                    <w:trPr><w:trHeight w:val="240" w:hRule="atLeast"/></w:trPr>
+                    <w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc>
+                  </w:tr>
+                </w:tbl>
+              </w:body>
+            </w:document>
+        """
+        val entries = entries(document)
+        val result = DocxDocumentParser(entries).parseEntries(entries)
+
+        val rich = result.document.blocks.filterIsInstance<BlockNode.Table>().single()
+        assertEquals("pct", rich.style.widthType)
+        assertEquals(80.0, rich.style.widthPercent!!, 0.001)
+        assertNull(rich.style.widthPoints)
+        assertEquals("fixed", rich.style.layout)
+        assertEquals("exact", rich.rows[0].heightRule)
+        assertTrue(rich.rows[0].cantSplit)
+        assertEquals("atLeast", rich.rows[1].heightRule)
+        assertEquals("pct", rich.rows[0].cells[0].style.widthType)
+        assertEquals(60.0, rich.rows[0].cells[0].style.widthPercent!!, 0.001)
+
+        val flat = result.content.filterIsInstance<DocumentElement.Table>().single()
+        assertEquals(1, flat.headerRowCount)
+        assertEquals(listOf("exact", "atLeast"), flat.rowHeightRules)
+        assertEquals(listOf(true, false), flat.rowCantSplit)
+        assertEquals(20f, flat.rowHeightsPt[0], 0.01f)
+        assertEquals("pct", flat.presentation?.widthType)
+        assertEquals(80.0, flat.presentation?.widthPercent!!, 0.001)
+        assertEquals(60.0, flat.presentation?.rows?.get(0)?.cells?.get(0)?.widthPercent!!, 0.001)
+    }
+
+    @Test
+    fun `tblW auto and nil carry no width`() {
+        val document = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:tbl>
+                  <w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>
+                  <w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>
+                  <w:tr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc></w:tr>
+                </w:tbl>
+                <w:tbl>
+                  <w:tblPr><w:tblW w:w="5000" w:type="nil"/></w:tblPr>
+                  <w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>
+                  <w:tr><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr>
+                </w:tbl>
+              </w:body>
+            </w:document>
+        """
+        val entries = entries(document)
+        val result = DocxDocumentParser(entries).parseEntries(entries)
+        val tables = result.document.blocks.filterIsInstance<BlockNode.Table>()
+        assertEquals("auto", tables[0].style.widthType)
+        assertNull(tables[0].style.widthPoints)
+        assertEquals("nil", tables[1].style.widthType)
+        assertNull(tables[1].style.widthPoints)
+    }
+
+    @Test
+    fun `nested tables and cell drawings are preserved on rich cells`() {
+        val document = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+              <w:body>
+                <w:tbl>
+                  <w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>
+                  <w:tr>
+                    <w:tc>
+                      <w:p>
+                        <w:r>
+                          <w:drawing>
+                            <wp:inline>
+                              <wp:extent cx="914400" cy="914400"/>
+                              <a:graphic><a:graphicData><pic:pic>
+                                <pic:blipFill><a:blip r:embed="rId99" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/></pic:blipFill>
+                                <pic:spPr><a:xfrm><a:ext cx="914400" cy="914400"/></a:xfrm></pic:spPr>
+                              </pic:pic></a:graphicData></a:graphic>
+                            </wp:inline>
+                          </w:drawing>
+                        </w:r>
+                        <w:r><w:t>caption</w:t></w:r>
+                      </w:p>
+                      <w:tbl>
+                        <w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid>
+                        <w:tr><w:tc><w:p><w:r><w:t>nested</w:t></w:r></w:p></w:tc></w:tr>
+                      </w:tbl>
+                    </w:tc>
+                  </w:tr>
+                </w:tbl>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+        val entries = entries(document)
+        val result = DocxDocumentParser(entries).parseEntries(entries)
+
+        val table = result.content.filterIsInstance<DocumentElement.Table>().single()
+        val cell = table.richRows.single().single()
+        // Nested table survives as a block instead of flattening to text only.
+        assertTrue(cell.blocks.any { it is BlockNode.Table })
+        // The inline drawing is preserved as a measured cell drawing.
+        assertTrue(cell.drawings.isNotEmpty())
+        // Span text still carries the caption.
+        assertTrue(cell.spans.any { it.text.contains("caption") })
     }
 }

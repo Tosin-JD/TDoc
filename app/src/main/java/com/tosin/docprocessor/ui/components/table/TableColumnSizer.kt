@@ -49,6 +49,9 @@ object TableColumnSizer {
             base.coerceIn(min, max)
         }
         distributeSlack(widths, safeAvailable, max)
+        if (count * min <= safeAvailable + EPSILON) {
+            shrinkOverflow(widths, safeAvailable, min)
+        }
 
         val total = widths.sum()
         return TableLayoutResult(
@@ -56,6 +59,35 @@ object TableColumnSizer {
             totalWidthDp = maxOf(total, safeAvailable),
             requiresScroll = total > safeAvailable + EPSILON
         )
+    }
+
+    /**
+     * When clamping narrow columns up to [min] pushes the total past [available]
+     * even though `count * min <= available`, proportionally trim columns above [min].
+     */
+    private fun shrinkOverflow(widths: MutableList<Float>, available: Float, min: Float) {
+        var overflow = widths.sum() - available
+        if (overflow <= EPSILON) return
+
+        var iterations = 0
+        while (overflow > EPSILON && iterations < widths.size) {
+            val reducible = widths.indices.filter { widths[it] > min + EPSILON }
+            if (reducible.isEmpty()) return
+
+            val totalExcess = reducible.sumOf { (widths[it] - min).toDouble() }.toFloat()
+            if (totalExcess <= EPSILON) return
+
+            var trimmed = 0f
+            reducible.forEach { index ->
+                val room = (widths[index] - min).coerceAtLeast(0f)
+                val cut = minOf(room, overflow * (room / totalExcess))
+                widths[index] -= cut
+                trimmed += cut
+            }
+            if (trimmed <= EPSILON) return
+            overflow -= trimmed
+            iterations++
+        }
     }
 
     /**

@@ -78,7 +78,14 @@ data class TableCellUi(
     /** Resolved cell padding/margins in points (`Border.widthPoints`). */
     val margins: CellBorders? = null,
     /** Vertical alignment of the cell content (`w:vAlign`). */
-    val verticalAlignment: VerticalCellAlign = VerticalCellAlign.TOP
+    val verticalAlignment: VerticalCellAlign = VerticalCellAlign.TOP,
+    /** "nowrap" keeps cell text on a single line (WF-H16); null = auto wrap. */
+    val textWrap: String? = null,
+    /**
+     * True when the cell can accept in-place text edits (WF-C23): backed by
+     * an editable rich/plain cell and not covered by a merge.
+     */
+    val isCellEditable: Boolean = false
 )
 
 enum class CellTextAlignment { START, CENTER, END }
