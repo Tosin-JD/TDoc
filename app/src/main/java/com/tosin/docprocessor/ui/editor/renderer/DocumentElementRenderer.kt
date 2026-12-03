@@ -2,8 +2,6 @@ package com.tosin.docprocessor.ui.editor.renderer
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.text.TextLayoutResult
 import com.tosin.docprocessor.domain.document.model.StyleCatalogue
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.typography.TypographyMode
@@ -24,9 +22,7 @@ public fun DocumentElementRenderer(
     showGridlines: Boolean = true,
     showHiddenText: Boolean = false,
     styleCatalogue: StyleCatalogue? = null,
-    textStyleMapper: DocumentTextStyleMapper = remember { DocumentTextStyleMapper() },
-    /** Paints-time glyph layout/bounds, used for selection geometry. */
-    onParagraphTextLayout: ((TextLayoutResult, Rect) -> Unit)? = null
+    textStyleMapper: DocumentTextStyleMapper = remember { DocumentTextStyleMapper() }
 ) {
     when (element) {
         is DocumentElement.Paragraph -> ParagraphElementEditor(
@@ -34,8 +30,7 @@ public fun DocumentElementRenderer(
             showHiddenText = showHiddenText,
             catalogue = styleCatalogue,
             typographyMode = TypographyMode.MOBILE_REFLOW,
-            textStyleMapper = textStyleMapper,
-            onTextLayout = onParagraphTextLayout
+            textStyleMapper = textStyleMapper
         )
 
         is DocumentElement.Table -> TableElementEditor(

@@ -20,7 +20,6 @@ import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -82,33 +81,9 @@ fun EditorScreen(
     val openUri by viewModel.currentDocumentUri.collectAsState()
     val currentName = uiState.documentData?.filename ?: "Untitled"
 
-    // WF-C13: cross-element selection drag controller shared by all editable
-    // fields through LocalSelectionDragController.
-    val selectionDragController = remember(viewModel) {
-        SelectionDragController(
-            onSelection = viewModel::setActiveSelection,
-            catalog = { viewModel.selectionCatalog() },
-            onFocusCaret = { elementId, offset, kind ->
-                viewModel.focusCaretAt(elementId, offset, kind)
-            }
-        )
-    }
-
     val context = LocalContext.current
     val fileLaunchers = rememberEditorFileLaunchers(context, viewModel, state)
     val onSaveRequested: () -> Unit = { fileLaunchers.onSaveRequested(openUri != null) }
-
-    // P5-T11: feed the live rich layout fragments to the selection registry so
-    // offscreen/cross-page ranges keep their geometry when their surfaces are
-    // not composed (e.g. after repagination or a page remount).
-    val layoutFragments by viewModel.layoutFragments.collectAsState()
-    DisposableEffect(selectionDragController, layoutFragments) {
-        val snapshot = layoutFragments
-        selectionDragController.registry.setLayoutFragmentsProvider {
-            snapshot?.fragments.orEmpty().map { it.toLayoutFragment() }
-        }
-        onDispose { selectionDragController.registry.setLayoutFragmentsProvider { emptyList() } }
-    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { message ->
@@ -242,23 +217,21 @@ fun EditorScreen(
                 .padding(innerPadding)
                 .fillMaxSize()
         ) {
-            CompositionLocalProvider(LocalSelectionDragController provides selectionDragController) {
-                EditorContent(
-                    uiState = uiState,
-                    state = state,
-                    viewModel = viewModel,
-                    focusRequester = focusRequester,
-                    isDarkTheme = isDarkTheme,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                )
-                EditorFormattingToolbar(
-                    uiState = uiState,
-                    state = state,
-                    viewModel = viewModel
-                )
-            }
+            EditorContent(
+                uiState = uiState,
+                state = state,
+                viewModel = viewModel,
+                focusRequester = focusRequester,
+                isDarkTheme = isDarkTheme,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+            EditorFormattingToolbar(
+                uiState = uiState,
+                state = state,
+                viewModel = viewModel
+            )
         }
     }
 

@@ -11,10 +11,10 @@ import com.tosin.docprocessor.domain.editor.DocumentAccessibilityPolicy
 /**
  * P5-T08: virtual accessibility hierarchy for one document editing surface.
  *
- * A document is rendered as one native [DocumentEditingView] (one IME target),
- * but TalkBack must still walk each block and table cell. This delegate
- * publishes [DocumentAccessibilityModel] as Android virtual views, so the
- * hierarchy is rich without adding one heavyweight Android view per paragraph.
+ * Canvas-painted document content has no per-block Android views, so this
+ * delegate publishes [DocumentAccessibilityModel] as virtual views on the
+ * anchor view: TalkBack can walk each block and table cell without adding one
+ * heavyweight Android view per paragraph.
  *
  * The delegate never mutates the document: text, selection, copy/paste and page
  * navigation are routed to the [Actions] callback implemented by the host, which
@@ -77,6 +77,7 @@ class DocumentAccessibilityDelegate(
     private var nodes: List<DocumentAccessibilityModel.Node> = emptyList()
     private val cellsByTable = HashMap<Int, List<DocumentAccessibilityModel.Node>>()
     private var lastBlockCount = 0
+
     /** Description fingerprint, so an in-place edit refreshes the labels. */
     private var lastSignature = 0
 
@@ -175,6 +176,7 @@ class DocumentAccessibilityDelegate(
                             node.columnIndex
                         )
                     }
+
                     else -> handler.moveToBlock(node.id - DocumentAccessibilityModel.FIRST_BLOCK_ID)
                 }
 

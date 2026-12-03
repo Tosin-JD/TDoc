@@ -413,7 +413,6 @@ class EditorViewModel @Inject constructor(
 
     fun setActiveEditingElement(elementId: String?) = selectionCommands.setActiveEditingElement(elementId);
     fun setActiveSelection(selection: DocumentSelection?) = selectionCommands.setActiveSelection(selection);
-    fun selectionCatalog() = session.selectionCatalog()
     fun commitRichTransaction(transaction: com.tosin.docprocessor.domain.editor.DocumentTransaction) =
         session.commitRichTransaction(transaction)
 

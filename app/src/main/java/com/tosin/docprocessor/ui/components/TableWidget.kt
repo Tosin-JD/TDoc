@@ -19,8 +19,10 @@ public fun TableWidget(
     isEditable: Boolean = false,
     onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
     typographyMode: TypographyMode = TypographyMode.PRINT,
+    /** Grid coordinates of the cell whose text is being edited in place. */
     activeCell: Pair<Int, Int>? = null,
-    nativeCellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
+    /** Composes the editor for the active cell. */
+    cellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
 ) {
     val mapper = remember { TableUiMapper() }
     val model = remember(table) { mapper.map(table) }
@@ -31,7 +33,7 @@ public fun TableWidget(
         onCellEdit = onCellEdit,
         typographyMode = typographyMode,
         activeCell = activeCell,
-        nativeCellEditor = nativeCellEditor
+        cellEditor = cellEditor
     )
 }
 

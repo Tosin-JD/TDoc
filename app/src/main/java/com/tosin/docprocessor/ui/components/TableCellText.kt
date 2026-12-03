@@ -24,10 +24,9 @@ import com.tosin.docprocessor.ui.editor.renderer.AnnotatedStringMappers
 /**
  * Renders one cell's text with document-authored alignment, wrap and padding.
  *
- * P5-T04/P5-T09: a cell never owns an IME field. It is plain selectable text;
- * an in-place edit is raised through [onCellEdit] as an "activate this cell"
- * signal that the document-wide native surface services. Keeping cells as
- * plain text is what lets mobile edit mode contain no `ThumbTextField`.
+ * P5-T04/P5-T09: a cell never owns an IME field until it is activated. It is
+ * plain selectable text; an in-place edit is raised through [onCellEdit] as an
+ * "activate this cell" signal that swaps in the cell's text-field editor.
  */
 @Composable
 internal fun CellText(
@@ -38,7 +37,7 @@ internal fun CellText(
     onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
     typographyMode: TypographyMode = TypographyMode.PRINT,
     /** Rendered instead of the painted text for the cell being edited. */
-    nativeEditor: (@Composable () -> Unit)? = null
+    editor: (@Composable () -> Unit)? = null
 ) {
     val cell = placement.cell
     // Effective local background for contrast: cell fill → table fill → page.
@@ -76,11 +75,13 @@ internal fun CellText(
                     columnSpan = cell.colSpan
                 )
                 if (isEditable && onCellEdit != null) {
-                    // TalkBack can activate the cell; the document-wide native
-                    // surface then owns the caret and IME.
+                    // TalkBack can activate the cell; the cell editor then
+                    // owns the caret and IME.
                     onClick(label = "Edit cell") {
-                        onCellEdit(placement.rowIndex, placement.columnIndex, annotated
-                            ?: AnnotatedString(cell.text))
+                        onCellEdit(
+                            placement.rowIndex, placement.columnIndex, annotated
+                                ?: AnnotatedString(cell.text)
+                        )
                         true
                     }
                 }
@@ -88,8 +89,10 @@ internal fun CellText(
             .then(
                 if (isEditable && onCellEdit != null) {
                     Modifier.clickable {
-                        onCellEdit(placement.rowIndex, placement.columnIndex, annotated
-                            ?: AnnotatedString(cell.text))
+                        onCellEdit(
+                            placement.rowIndex, placement.columnIndex, annotated
+                                ?: AnnotatedString(cell.text)
+                        )
                     }
                 } else {
                     Modifier
@@ -98,9 +101,9 @@ internal fun CellText(
         contentAlignment = cell.verticalAlignment.toAlignment()
     ) {
         when {
-            // P5-T04: the active cell's text is owned by the native IME surface
-            // so the caret and selection are real, not painted approximations.
-            nativeEditor != null -> nativeEditor()
+            // The active cell's text is owned by its text-field editor so the
+            // caret and selection are real, not painted approximations.
+            editor != null -> editor()
 
             annotated != null && annotated.isNotEmpty() -> Text(
                 text = annotated,

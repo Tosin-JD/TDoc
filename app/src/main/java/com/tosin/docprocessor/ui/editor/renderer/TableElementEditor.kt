@@ -12,13 +12,13 @@ import com.tosin.docprocessor.ui.components.TableWidget
 
 /**
  * Editable/read-only view of one table. Structural commands live in
- * [TableElementContextMenu]; cell text is edited on the native input surface
- * mounted for the active cell ([TableCellNativeEditor]).
+ * [TableElementContextMenu]; cell text is edited in place by the active
+ * cell's [TableCellTextEditor].
  *
  * @param activeCell grid coordinates of the cell currently being edited, or
  *   null when no cell owns the IME.
  * @param onActivateCell raised when the user taps a cell; the caller makes it
- *   [activeCell] so the native host mounts over it.
+ *   [activeCell] so the cell editor mounts over it.
  * @param onCellTextChange commits new plain text for a cell.
  */
 @Composable
@@ -43,12 +43,12 @@ public fun TableElementEditor(
             isEditable = isEditable,
             typographyMode = typographyMode,
             activeCell = cell,
-            nativeCellEditor = if (cell != null) {
+            cellEditor = if (cell != null) {
                 { row, column ->
-                    // The native host replaces only the active cell's painted
+                    // The cell editor replaces only the active cell's painted
                     // text, so the grid geometry and every other cell stay as
                     // rendered while one IME target owns the caret.
-                    TableCellNativeEditor(
+                    TableCellTextEditor(
                         table = table,
                         row = row,
                         column = column,
@@ -64,7 +64,7 @@ public fun TableElementEditor(
             },
             onCellEdit = { row, col, content ->
                 // Tapping a cell only activates it; text arrives from the
-                // native host.
+                // cell editor.
                 onSelectCell(row, col)
                 onActivateCell(row, col)
                 if (content.text != cellTextAt(table, row, col)) {

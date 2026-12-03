@@ -1,88 +1,69 @@
 # Selection architecture
 
-TDoc keeps one editable field per block, but caret movement and selection
-gestures behave like one continuous text flow. The flow has three tiers.
+TDoc edit mode uses **only the framework-default selection**: each editable
+surface is a `ThumbTextField` (`BasicTextField`), which provides the caret,
+selection highlight and drag handles. Preview mode uses
+`SelectionContainer`, which provides the same default selection for
+read-only text. There is no custom selection overlay, handle, gesture
+controller or native selection-painting view (see TODO1).
 
 ```
 Compose pointer/key event
         ▼
-UI adapter + controller  (SelectionSurfaceRegistry, SelectionDragController)
-        ▼
-Domain policy            (TextFlowSelectionPolicy, CrossSelectionPolicy)
+ThumbTextField / SelectionContainer   (Compose default selection)
         ▼
 EditorViewModel          (activeSelection, pendingFocusElementId, mutations)
         ▼
-Overlay / tools          (SelectionHighlightOverlay, SelectionToolbar)
+SelectionToolbar / commands           (copy, cut, format, expand-to-word…)
 ```
 
-## 1. Domain policy (`domain/editor`)
+## Selection state
 
-`TextFlowGeometry.kt` defines Android/Compose-free DTOs: `SelectionPoint`,
-`SelectionRect`, `LineBox`, `SelectableSurface`, `SelectionAnchor` and `TextHit`.
-`TextFlowSelectionPolicy` uses them to:
+`EditorUiState.activeSelection` (`DocumentSelection`) remains the document
+model of the selection. Each field mirrors its local `TextFieldValue`
+selection into it through `onSelectionChange`/`reportMobileSelection`, and
+`fieldSelectionFor`/`selectionSlice` project document-level selections back
+onto a field (print fragments subtract their `charStart` base; mobile
+paragraphs add back the list-label prefix). Commands, `SelectionSerializer`
+and the floating `SelectionToolbar` consume the flat selection unchanged.
 
-- resolve a root-coordinate point to a measured surface;
-- compute per-line highlight rectangles and the collapsed caret rectangle;
-- step a collapsed caret across text surfaces in document order;
-- normalize document ranges before they reach existing policies.
+`DocumentSelection.Parts` (multi-block ranges) can still be produced
+programmatically — e.g. select-all expansion or restored state — and is
+still handled by serializers and commands, but no gesture creates it.
 
-All offsets are **content offsets**. A paragraph's rendered list label (`"1. "`,
-`"• "`) lives in the field but not in the content; conversion uses
-`ParagraphSplitPolicy`. Soft `\n` inside `TextSpan.text` remains part of the
-block's content; block boundaries are never encoded as newlines.
+## What was removed (TODO1)
 
-`CrossSelectionPolicy` remains the flat-offset source of truth. It produces
-`DocumentSelection.Range` for one block and `DocumentSelection.Parts` for
-several. `SelectionDeletePolicy`, `SelectionSerializer`, format commands and
-undo/redo already consume those types.
+- `ui/editor/selection/` — `SelectionSurfaceRegistry`,
+  `SelectionHandleOverlay`, `SelectionHighlightOverlay`,
+  `CrossSelectionGesture`.
+- `ui/editor/SelectionDragController.kt` and
+  `LocalSelectionDragController`.
+- `ui/editor/renderer/RendererSelectionSupport.kt` and the controller
+  helpers in `layouts/print/PrintEditorSelectionSupport.kt`.
+- `ui/editor/input/` native editing surface (`DocumentEditingView`,
+  `DocumentEditingAndroidView`, `NativeDocumentEditHost`,
+  `DocumentGestureController`, `NativeSelectionOverlay`,
+  `DocumentKeyController`, `DocumentKeyboardController`). Table cells now
+  edit through `TableCellTextEditor`, a `ThumbTextField`.
+- Orphaned domain helpers: `SelectionCatalog`, `TextFlowSelectionPolicy`,
+  `TextFlowGeometry`, `RichLayoutSelectionBridge`.
 
-## 2. UI adapter and controller (`ui/editor`)
+`FlatAuthorityAuditTest` fails the build if any of those tokens reappear
+in `app/src/main`.
 
-`SelectionSurfaceRegistry` is the only place that knows Compose geometry. It
-retains, per unique `surfaceKey`:
+## Consequences
 
-- root bounds from `onGloballyPositioned`;
-- line boxes from `TextLayoutResult`;
-- logical `elementId`, document index and `DocumentSelection.Kind`;
-- field ↔ content offset mapping, including list-label prefixes and print
-  fragment bases.
-
-A `surfaceKey` is not a document identity: several print fragments of one
-logical paragraph may share an `elementId` but have distinct keys. The registry
-unregisters keys on `DisposableEffect` disposal so `LazyColumn` recycling and
-print recomposition cannot leave stale geometry behind.
-
-`SelectionDragController` owns transient gesture state. It:
-
-- starts a word selection from a long press;
-- extends a caret or range drag using precise surface hit testing;
-- emits `Range` / `Parts` through `viewModel.setActiveSelection`;
-- requests focus only when a collapsed drag ends in another block;
-- handles arrow keys at block boundaries via `moveCaret`, leaving intra-field
-  keys to the focused `BasicTextField`.
-
-`CrossSelectionGesture` attaches the parent long-press detector and edge
-auto-scroll; `ThumbTextField` reports its own `TextLayoutResult`, arrow keys and
-handle drags into the same controller. No other composable creates a raw
-`BasicTextField`.
-
-## 3. Painting and state
-
-In edit mode `SelectionHighlightOverlay` is the single painter for selection
-backgrounds and the collapsed caret. It reads registry geometry and translates
-root rectangles into its container. `ThumbTextField` makes its own selection
-background/caret colour transparent while a document selection is active, so
-focused and unfocused blocks do not get double-darkened highlights or duplicate
-native handles. The custom thumb-friendly handles and app-level
-`SelectionToolbar` remain the only selection affordances.
-
-Preview mode is unchanged: `SelectionContainer` owns read-only selection across
-sibling blocks and the edit-mode overlay is not composed.
+- Selection and handle dragging are confined to a single field, exactly
+  like a normal text field. Cross-block selection gestures and cross-block
+  caret steps no longer exist.
+- Arrow keys move the caret only inside the focused field.
+- The kept pieces of `ui/editor/input/` are not selection code:
+  `NativeDocumentTransactions` (`splitNativeBlock`/`mergeNativeBlock`
+  block transactions) and the print-page accessibility anchor/delegate.
 
 ## Print layout
 
-Print editors register the same surfaces with keys derived from
-`pageIndex`, `fragmentIndex` and `charStart`. The canvas paint pass resolves
-highlights through the same domain policy. Cross-page selection in the
-read-only `PrintSelectionEngine` is still confined to one `PageView`; the
-roadmap keeps WF-C32 marked partial until that limitation is removed.
+Print edit fragments (`ActiveParagraphEditor`, `ActiveHeaderEditor`) are
+`ThumbTextField`s with the same default selection. The read-only print
+preview keeps `PrintSelectionEngine` for page-canvas selection; that path
+is unchanged.

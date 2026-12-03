@@ -289,24 +289,6 @@ class EditorSession(
             result.document
         }
 
-    private var selectionCatalogCache: Pair<List<DocumentElement>, com.tosin.docprocessor.domain.editor.SelectionCatalog>? =
-        null
-
-    /**
-     * Ordered selectable-surface catalog for cross-element gestures (P2-T07).
-     * Cached on the projected element list instance; rebuilt only when the
-     * projection changes.
-     */
-    internal fun selectionCatalog(): com.tosin.docprocessor.domain.editor.SelectionCatalog {
-        val elements = documentElements
-        selectionCatalogCache?.let { (cachedElements, catalog) ->
-            if (cachedElements === elements) return catalog
-        }
-        val catalog = com.tosin.docprocessor.domain.editor.SelectionCatalog.fromElements(elements)
-        selectionCatalogCache = elements to catalog
-        return catalog
-    }
-
     internal fun commitRichTransaction(transaction: DocumentTransaction): DocumentEditResult =
         richDocumentStore.commit(transaction).also { result ->
             if (result is DocumentEditResult.Success) {

@@ -8,18 +8,24 @@ import org.junit.Test
 class NativeEditorAuthorityTest {
 
     @Test
-    fun `mobile edit mode uses native document host`() {
-        val source = sourceFile(
-            "app/src/main/java/com/tosin/docprocessor/ui/editor/layouts/MobileLayout.kt"
+    fun `edit surfaces use ThumbTextField with default selection`() {
+        val mobileSource = sourceFile(
+            "app/src/main/java/com/tosin/docprocessor/ui/editor/layouts/MobileCanvasLayout.kt"
+        ).readText()
+        val cellSource = sourceFile(
+            "app/src/main/java/com/tosin/docprocessor/ui/editor/renderer/TableCellTextEditor.kt"
         ).readText()
 
-        assertTrue(source.contains("NativeDocumentEditHost"))
-        assertTrue(source.contains("commitNativeTextChange"))
-        assertTrue(source.contains("isEditable = false"))
+        assertTrue(mobileSource.contains("ThumbTextField"))
+        assertTrue(cellSource.contains("ThumbTextField"))
+        // No custom selection overlays or gesture controllers may return.
+        assertFalse(mobileSource.contains("SelectionHandleOverlay"))
+        assertFalse(mobileSource.contains("SelectionDragController"))
+        assertFalse(cellSource.contains("DocumentEditingView"))
     }
 
     @Test
-    fun `print edit mode uses shared paragraph editor and canvas host is removed`() {
+    fun `print edit mode uses shared paragraph editor`() {
         val printSource = sourceFile(
             "app/src/main/java/com/tosin/docprocessor/ui/editor/layouts/print/PrintLayout.kt"
         ).readText()
@@ -28,21 +34,8 @@ class NativeEditorAuthorityTest {
         ).readText()
 
         assertTrue(printSource.contains("ActivePrintElementEditor"))
-        assertFalse(printSource.contains("NativeDocumentEditHost"))
+        assertFalse(printSource.contains("SelectionDragController"))
         assertFalse(canvasSource.contains("PageActiveEditorHost"))
-    }
-
-    @Test
-    fun `native input connection exposes composition and hardware keys`() {
-        val source = sourceFile(
-            "app/src/main/java/com/tosin/docprocessor/ui/editor/input/DocumentEditingView.kt"
-        ).readText()
-
-        assertTrue(source.contains("setComposingText"))
-        assertTrue(source.contains("setComposingRegion"))
-        assertTrue(source.contains("deleteSurroundingText"))
-        assertTrue(source.contains("KEYCODE_ENTER"))
-        assertTrue(source.contains("KEYCODE_DPAD_LEFT"))
     }
 
     @Test
@@ -60,7 +53,7 @@ class NativeEditorAuthorityTest {
             assertFalse(
                 "$path should not adapt legacy content for save/export",
                 source.contains("exportAdapter.adapt(session.documentElements") ||
-                    source.contains("exportAdapter.adapt(content")
+                        source.contains("exportAdapter.adapt(content")
             )
         }
     }

@@ -35,8 +35,8 @@ class FlatAuthorityAuditTest {
         val writers = productionFiles().filter { file ->
             file.readLines().any { line ->
                 assignment.containsMatchIn(line) &&
-                    !line.trimStart().startsWith("//") &&
-                    !line.trimStart().startsWith("*")
+                        !line.trimStart().startsWith("//") &&
+                        !line.trimStart().startsWith("*")
             }
         }.map { it.relativePath() }
 
@@ -98,7 +98,7 @@ class FlatAuthorityAuditTest {
             .filter { it.isFile && it.extension == "kt" }
             .filter { file ->
                 file.name != "ThumbTextField.kt" &&
-                    Regex("""\bBasicTextField\s*\(""").containsMatchIn(file.readText())
+                        Regex("""\bBasicTextField\s*\(""").containsMatchIn(file.readText())
             }
             .map { it.relativePath() }
             .toList()
@@ -106,28 +106,28 @@ class FlatAuthorityAuditTest {
     }
 
     /**
-     * P5-T04 / P5-T09: document *editing* surfaces must not own a Compose text
-     * field. The remaining `ThumbTextField` call sites are sheets and object
-     * surfaces; table cells and the mobile/print document bodies are native.
-     *
-     * Adding a call site fails this test so the inventory cannot silently grow.
+     * TODO1: edit mode must not reintroduce custom selection machinery.
+     * Selection is whatever Compose's `BasicTextField`/`SelectionContainer`
+     * provide by default — no overlay handles, gesture controllers, or native
+     * selection-painting views.
      */
     @Test
-    fun `document body and table cells never own a compose text field`() {
-        val forbidden = setOf(
-            "com/tosin/docprocessor/ui/components/TableCellText.kt",
-            "com/tosin/docprocessor/ui/editor/renderer/ParagraphElementEditor.kt",
-            "com/tosin/docprocessor/ui/editor/renderer/SectionHeaderElementEditor.kt",
-            "com/tosin/docprocessor/ui/editor/layouts/MobileLayout.kt",
-            "com/tosin/docprocessor/ui/editor/layouts/print/PrintLayout.kt"
+    fun `edit mode contains no custom selection implementation`() {
+        val forbiddenTokens = listOf(
+            "SelectionDragController",
+            "LocalSelectionDragController",
+            "SelectionHandleOverlay",
+            "SelectionHighlightOverlay",
+            "crossSelectionDrag",
+            "DocumentEditingView",
+            "DocumentGestureController",
+            "NativeSelectionOverlay"
         )
-        val callSite = Regex("""\bThumbTextField\s*\(""")
         val offenders = productionFiles()
-            .filter { it.relativePath() in forbidden }
-            .filter { callSite.containsMatchIn(it.readText()) }
+            .filter { file -> forbiddenTokens.any(file.readText()::contains) }
             .map { it.relativePath() }
         assertTrue(
-            "document editing surface still uses ThumbTextField: $offenders",
+            "custom selection implementation reintroduced: $offenders",
             offenders.isEmpty()
         )
     }
@@ -142,6 +142,7 @@ class FlatAuthorityAuditTest {
             "com/tosin/docprocessor/ui/editor/layouts/MobileCanvasLayout.kt",
             "com/tosin/docprocessor/ui/editor/layouts/print/ActiveHeaderEditor.kt",
             "com/tosin/docprocessor/ui/editor/layouts/print/ActiveParagraphEditor.kt",
+            "com/tosin/docprocessor/ui/editor/renderer/TableCellTextEditor.kt",
             "com/tosin/docprocessor/ui/editor/renderer/ThumbTextField.kt"
         )
         val callSites = productionFiles()

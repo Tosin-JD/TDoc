@@ -40,8 +40,6 @@ import androidx.compose.ui.unit.dp
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.ui.editor.EditorUiState
 import com.tosin.docprocessor.ui.editor.EditorViewModel
-import com.tosin.docprocessor.ui.editor.input.NativeDocumentEditHost
-import com.tosin.docprocessor.ui.editor.input.commitNativeTextChange
 import com.tosin.docprocessor.ui.editor.renderer.DocumentElementRenderer
 import com.tosin.docprocessor.ui.editor.renderer.DocumentTextStyleMapper
 

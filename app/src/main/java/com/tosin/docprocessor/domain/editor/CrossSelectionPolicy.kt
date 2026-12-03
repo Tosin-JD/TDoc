@@ -128,8 +128,7 @@ object CrossSelectionPolicy {
 
     /**
      * [normalize] over an explicit elementId → document-order index map, so
-     * callers that do not hold [DocumentElement]s (e.g. [SelectionCatalog])
-     * can order parts identically.
+     * callers that do not hold [DocumentElement]s can order parts identically.
      */
     fun normalize(selection: DocumentSelection, order: Map<String, Int>): DocumentSelection {
         val ranges = when (selection) {

@@ -18,10 +18,9 @@ import com.tosin.docprocessor.ui.theme.LocalAppIsDarkTheme
 /**
  * Read-only view of a section heading.
  *
- * P5-T04: this is a *renderer*, not an editor. Paragraph and heading text is
- * edited on the single native document surface mounted by the layout
- * (`NativeDocumentEditHost`), so this composable owns no `ThumbTextField`, no
- * field state and no IME callbacks. Run formatting comes from the document's
+ * This is a *renderer*, not an editor: editable headings are mounted as
+ * `ThumbTextField` surfaces by the layout, so this composable owns no field
+ * state and no IME callbacks. Run formatting comes from the document's
  * own spans via [DocumentTextStyleMapper]; the heading level only supplies the
  * fallback base style for runs without authored sizes, and is exposed to
  * assistive technology.

@@ -19,8 +19,7 @@ import androidx.compose.ui.viewinterop.AndroidView
  * The print surface paints pages on a canvas, so there is no per-block Android
  * view to expose. This anchor becomes the accessibility parent for the whole
  * visible page set: TalkBack reads blocks in order, can activate a block to
- * focus it in the native editing surface, and gets copy/cut/paste plus page
- * navigation actions.
+ * focus it for editing, and gets copy/cut/paste plus page navigation actions.
  *
  * The hierarchy is owned by [DocumentAccessibilityDelegate] and built lazily
  * from [actions], so it always reflects the current document revision.

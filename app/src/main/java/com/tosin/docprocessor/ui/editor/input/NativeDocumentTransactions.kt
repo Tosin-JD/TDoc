@@ -8,66 +8,12 @@ import com.tosin.docprocessor.domain.editor.DocumentEditResult
 import com.tosin.docprocessor.domain.editor.DocumentOperation
 import com.tosin.docprocessor.domain.editor.DocumentTransaction
 import com.tosin.docprocessor.domain.editor.MergeRichBlocks
-import com.tosin.docprocessor.domain.editor.ReplaceRichText
 import com.tosin.docprocessor.domain.editor.SplitRichBlock
 import com.tosin.docprocessor.domain.editor.TransactionId
-import com.tosin.docprocessor.domain.document.BlockTreeMapper
 import com.tosin.docprocessor.domain.editor.RichDocumentTraversal
 import com.tosin.docprocessor.domain.editor.RichBlockLocation
 import com.tosin.docprocessor.domain.editor.DocumentSelection
 import com.tosin.docprocessor.ui.editor.EditorViewModel
-
-internal fun EditorViewModel.commitNativeTextChange(
-    elementId: String,
-    previousText: String,
-    updatedText: String,
-    offsetBase: Int,
-    selectionStart: Int,
-    selectionEnd: Int
-): Boolean {
-    val location = resolveNativeTextLocation(elementId) ?: return false
-    val richText = when (val block = location.block) {
-        is BlockNode.Paragraph -> BlockTreeMapper.inlineText(block.inlines)
-        is BlockNode.Heading -> BlockTreeMapper.inlineText(block.inlines)
-        else -> return false
-    }
-    val start = offsetBase.coerceAtLeast(0)
-    val end = start + previousText.length
-    if (end > richText.length || richText.substring(start, end) != previousText) return false
-    if (previousText == updatedText) return true
-
-    var prefix = 0
-    while (prefix < previousText.length && prefix < updatedText.length &&
-        previousText[prefix] == updatedText[prefix]
-    ) prefix++
-    var suffix = 0
-    while (suffix < previousText.length - prefix && suffix < updatedText.length - prefix &&
-        previousText[previousText.lastIndex - suffix] == updatedText[updatedText.lastIndex - suffix]
-    ) suffix++
-    val replaceStart = start + prefix
-    val replaceEnd = start + previousText.length - suffix
-    val inserted = updatedText.substring(prefix, updatedText.length - suffix)
-    val anchor = DocumentPosition(location.id, utf16Offset = replaceStart)
-    val focus = DocumentPosition(location.id, utf16Offset = replaceEnd)
-    val selectionAfter = DocumentRange(
-        anchor = DocumentPosition(
-            location.id,
-            utf16Offset = (offsetBase + selectionStart).coerceIn(0, richText.length)
-        ),
-        focus = DocumentPosition(
-            location.id,
-            utf16Offset = (offsetBase + selectionEnd).coerceIn(0, richText.length)
-        )
-    )
-    return commitNativeTransaction(
-        operations = listOf(ReplaceRichText(DocumentRange(anchor, focus), inserted)),
-        elementId = elementId,
-        label = "edit text",
-        selectionBefore = session.richSelectionRange(),
-        selectionAfter = selectionAfter,
-        coalesce = true
-    ) is DocumentEditResult.Success
-}
 
 internal fun EditorViewModel.splitNativeBlock(
     elementId: String,

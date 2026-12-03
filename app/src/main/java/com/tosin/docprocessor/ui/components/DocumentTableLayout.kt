@@ -55,10 +55,10 @@ public fun DocumentTable(
     isEditable: Boolean = false,
     onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
     typographyMode: TypographyMode = TypographyMode.PRINT,
-    /** Grid coordinates of the cell whose text is on the native IME surface. */
+    /** Grid coordinates of the cell currently being edited in place. */
     activeCell: Pair<Int, Int>? = null,
-    /** Composes the native editor for the active cell. */
-    nativeCellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
+    /** Composes the editor shown inside the active cell. */
+    cellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
 ) {
     if (model.isEmpty) return
 
@@ -143,7 +143,7 @@ public fun DocumentTable(
                     onCellEdit = onCellEdit,
                     typographyMode = typographyMode,
                     activeCell = activeCell,
-                    nativeCellEditor = nativeCellEditor
+                    cellEditor = cellEditor
                 )
             }
         }
@@ -168,7 +168,7 @@ internal fun TableGrid(
     onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
     typographyMode: TypographyMode = TypographyMode.PRINT,
     activeCell: Pair<Int, Int>? = null,
-    nativeCellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
+    cellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
 ) {
     val placements = remember(model, columnWidthsDp.size) {
         buildList {
@@ -205,13 +205,13 @@ internal fun TableGrid(
                     isEditable = isEditable && placement.cell.isCellEditable && onCellEdit != null,
                     onCellEdit = onCellEdit,
                     typographyMode = typographyMode,
-                    nativeEditor = if (
+                    editor = if (
                         isEditable &&
-                        nativeCellEditor != null &&
+                        cellEditor != null &&
                         placement.rowIndex == activeCell?.first &&
                         placement.columnIndex == activeCell?.second
                     ) {
-                        { nativeCellEditor(placement.rowIndex, placement.columnIndex) }
+                        { cellEditor(placement.rowIndex, placement.columnIndex) }
                     } else {
                         null
                     }

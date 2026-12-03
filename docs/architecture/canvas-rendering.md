@@ -49,11 +49,9 @@ A Mermaid version of this pipeline lives in
   page borders are `drawRect`/`drawLine`/`drawText` operations in the same pass.
 - Editable blocks still use `ui/editor/renderer/ThumbTextField` through
   `PageActiveEditorHost`; only the non-edited paint path is canvas-only.
-- Print fragments register with `SelectionSurfaceRegistry` under unique
-  `surfaceKey`s derived from page/fragment offsets. They share
-  `TextFlowSelectionPolicy` with the mobile fields for caret steps and
-  highlight rectangles; `PrintSelectionEngine` still limits read-only
-  cross-page drags to one `PageView`.
+- `PrintSelectionEngine` provides read-only selection on the page canvas and
+  still limits cross-page drags to one `PageView`. Edit-mode selection is the
+  `ThumbTextField` default inside each fragment editor.
 
 ## Verification
 

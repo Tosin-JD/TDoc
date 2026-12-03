@@ -15,16 +15,11 @@
   - `ThumbTextField.kt` — **mandatory** editable text field (AGENTS.md).
 - `ui/editor/layouts/` — mobile vs. print layout policies
   (`MobileContentPolicy`, `print/PrintLayoutWysiwyg*` tests exist).
-  `MobileLayout` hosts the shared selection overlay and long-press drag detector;
-  print editors register unique fragment surfaces through the same registry.
-- `ui/editor/SelectionDragController.kt` — UI gesture state machine. It turns
-  caret/range drags and arrow keys into document selections or focus requests;
-  it never mutates documents.
-- `ui/editor/selection/` — Compose ↔ domain selection adapter:
-  `SelectionSurfaceRegistry` retains per-field layout geometry,
-  `CrossSelectionGesture` handles parent long-press drags/edge auto-scroll, and
-  `SelectionHighlightOverlay` paints edit-mode highlights and the caret in one
-  canvas.
+  `MobileLayout`/`MobileCanvasLayout` host per-paragraph `ThumbTextField`s;
+  print fragment editors are `ThumbTextField`s too.
+- Selection in edit mode is the Compose default inside each `ThumbTextField`
+  (caret, highlight, drag handles). There is no custom selection overlay or
+  gesture controller — see [selection architecture](../architecture/selection.md).
 - `ui/components/` — formatting sheets, toolbars, table/picture/object widgets,
   dialogs (`EditorToolbar`, `FormattingToolbar`, `CharacterFormatSheet`,
   `ParagraphFormatSheet`, `TableWidget`, `DocumentImage`, `EquationView`, …).
@@ -33,8 +28,7 @@
 
 - `domain/editor` — pure policies/commands: `DocumentEditCommands`,
   selection (`DocumentSelection`, `SelectionGranularityPolicy`,
-  `WordBoundaryPolicy`, `SelectionDeletePolicy`, `CrossSelectionPolicy`,
-  `TextFlowGeometry`, `TextFlowSelectionPolicy`),
+  `WordBoundaryPolicy`, `SelectionDeletePolicy`, `CrossSelectionPolicy`),
   paste (`PastePolicies`, `PasteMode`), lists (`ListFormatPolicy`,
   `ListNumberingPolicy`), tables (`TableCellEditPolicy`), notes
   (`NoteEditPolicy`), revisions (`RevisionEditPolicy`), autosave
@@ -43,28 +37,19 @@
   `CharacterStylePolicy`, `ListTemplate`, `CaseTransformPolicy`.
 - `domain/style` — `StyleInheritancePolicy`, `NextParagraphStylePolicy`.
 
-## Continuous text flow
+## Selection
 
-Editable blocks remain separate `ThumbTextField`s, but caret and selection
-gestures behave as one logical flow:
+Editable blocks remain separate `ThumbTextField`s and selection is the
+Compose default inside each field — there is no cross-block selection
+machinery (removed in TODO1):
 
-- `TextFlowGeometry` / `TextFlowSelectionPolicy` are pure Kotlin geometry DTOs
-  and policies for hit testing, highlight rectangles and cross-block caret
-  steps. All offsets are content offsets; list-label prefixes are excluded.
-- `SelectionSurfaceRegistry` adapts Compose `TextLayoutResult`, root bounds and
-  list-label offsets into those DTOs. Each live field has a unique `surfaceKey`
-  so print fragments of one logical element do not collide.
-- `SelectionDragController` owns transient gesture state, emits
-  `DocumentSelection.Range` / `Parts`, and requests focus through
-  `EditorViewModel.focusCaretAt` when a collapsed caret lands in another block.
-- In edit mode `SelectionHighlightOverlay` is the single painter of selection
-  backgrounds and the collapsed caret; `ThumbTextField` hides its own native
-  selection/caret colour while a document selection is active. Custom thumb
-  handles and the platform toolbar suppression remain unchanged.
+- `DocumentSelection` / `activeSelection` remains the document-level
+  selection model consumed by copy/cut/format commands and the selection
+  toolbar; each field mirrors its local selection into it.
 - Preview mode is untouched: `SelectionContainer` still owns read-only
   selection across sibling blocks.
 
-See [selection architecture](../architecture/selection.md) for the full flow.
+See [selection architecture](../architecture/selection.md) for details.
 
 ## Rules (AGENTS.md)
 
