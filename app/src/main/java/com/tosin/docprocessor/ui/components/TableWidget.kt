@@ -18,7 +18,9 @@ public fun TableWidget(
     showGridlines: Boolean = true,
     isEditable: Boolean = false,
     onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
-    typographyMode: TypographyMode = TypographyMode.PRINT
+    typographyMode: TypographyMode = TypographyMode.PRINT,
+    activeCell: Pair<Int, Int>? = null,
+    nativeCellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
 ) {
     val mapper = remember { TableUiMapper() }
     val model = remember(table) { mapper.map(table) }
@@ -27,7 +29,9 @@ public fun TableWidget(
         showGridlines = showGridlines,
         isEditable = isEditable,
         onCellEdit = onCellEdit,
-        typographyMode = typographyMode
+        typographyMode = typographyMode,
+        activeCell = activeCell,
+        nativeCellEditor = nativeCellEditor
     )
 }
 

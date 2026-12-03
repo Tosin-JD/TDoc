@@ -28,7 +28,7 @@ class HeaderFooterCommands(
             originalSpans = story.spans
         )
         val updated = HeaderFooterEditPolicy.updateStory(session.documentElements, key, newSpans)
-        session.applyMutation(updated, "edit header/footer")
+        session.commitProjectedTransform("edit header/footer", updated)
     }
 
     /** Compatibility overload for callers that only know kind + variant. */
@@ -40,28 +40,36 @@ class HeaderFooterCommands(
     fun addHeaderFooterStory(key: HeaderFooterEditPolicy.StoryKey) {
         if (!session.canEditBlocks()) return
         val updated = HeaderFooterEditPolicy.addStory(session.documentElements, key)
-        if (updated != session.documentElements) session.applyMutation(updated, "add header/footer")
+        if (updated != session.documentElements) {
+            session.commitProjectedTransform("add header/footer", updated)
+        }
     }
 
     /** Removes a header/footer story (WF-K4). */
     fun removeHeaderFooterStory(key: HeaderFooterEditPolicy.StoryKey) {
         if (!session.canEditBlocks()) return
         val updated = HeaderFooterEditPolicy.removeStory(session.documentElements, key)
-        if (updated != session.documentElements) session.applyMutation(updated, "remove header/footer")
+        if (updated != session.documentElements) {
+            session.commitProjectedTransform("remove header/footer", updated)
+        }
     }
 
     /** Links a section story to the previous section's story (WF-K7). */
     fun linkHeaderFooterToPrevious(key: HeaderFooterEditPolicy.StoryKey) {
         if (!session.canEditBlocks()) return
         val updated = HeaderFooterEditPolicy.link(session.documentElements, key)
-        if (updated != session.documentElements) session.applyMutation(updated, "link header/footer")
+        if (updated != session.documentElements) {
+            session.commitProjectedTransform("link header/footer", updated)
+        }
     }
 
     /** Unlinks a section story, cloning inherited content (WF-K7). */
     fun unlinkHeaderFooter(key: HeaderFooterEditPolicy.StoryKey) {
         if (!session.canEditBlocks()) return
         val updated = HeaderFooterEditPolicy.unlink(session.documentElements, key)
-        if (updated != session.documentElements) session.applyMutation(updated, "unlink header/footer")
+        if (updated != session.documentElements) {
+            session.commitProjectedTransform("unlink header/footer", updated)
+        }
     }
 
     /**
@@ -88,6 +96,8 @@ class HeaderFooterCommands(
         val (newBlocks, _) = HeaderFooterFieldInsertionPolicy.insertFieldIntoBlocks(blocks, offset, kind)
         val newSpans = LegacyElementAdapter().storySpans(newBlocks)
         val updated = HeaderFooterEditPolicy.updateStory(session.documentElements, key, newSpans, newBlocks)
-        if (updated != session.documentElements) session.applyMutation(updated, "insert header/footer field")
+        if (updated != session.documentElements) {
+            session.commitProjectedTransform("insert header/footer field", updated)
+        }
     }
 }

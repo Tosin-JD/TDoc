@@ -81,8 +81,18 @@ object CrossSelectionPolicy {
         elements: List<DocumentElement>,
         anchor: Anchor,
         focus: Anchor
+    ): DocumentSelection? = selectionBetweenBlocks(textBlocks(elements), anchor, focus)
+
+    /**
+     * The selection between two anchors over an explicit block list, in
+     * document order. [blocks] may come from any catalog (flat projection or
+     * rich traversal) as long as ids match the surfaces being dragged across.
+     */
+    fun selectionBetweenBlocks(
+        blocks: List<TextBlock>,
+        anchor: Anchor,
+        focus: Anchor
     ): DocumentSelection? {
-        val blocks = textBlocks(elements)
         val starts = flatStarts(blocks)
         val flatAnchor = flatOffsetOf(blocks, starts, anchor.elementId, anchor.offset) ?: return null
         val flatFocus = flatOffsetOf(blocks, starts, focus.elementId, focus.offset) ?: return null
@@ -110,12 +120,22 @@ object CrossSelectionPolicy {
     }
 
     /** Sorts parts into document order and merges overlapping ranges of one element. */
-    fun normalize(selection: DocumentSelection, elements: List<DocumentElement>): DocumentSelection {
+    fun normalize(selection: DocumentSelection, elements: List<DocumentElement>): DocumentSelection =
+        normalize(
+            selection,
+            elements.withIndex().associate { it.value.id to it.index }
+        )
+
+    /**
+     * [normalize] over an explicit elementId → document-order index map, so
+     * callers that do not hold [DocumentElement]s (e.g. [SelectionCatalog])
+     * can order parts identically.
+     */
+    fun normalize(selection: DocumentSelection, order: Map<String, Int>): DocumentSelection {
         val ranges = when (selection) {
             is DocumentSelection.Range -> listOf(selection)
             is DocumentSelection.Parts -> selection.parts
         }
-        val order = elements.withIndex().associate { it.value.id to it.index }
         val sorted = ranges.sortedBy { order[it.elementId] ?: Int.MAX_VALUE }
         val merged = mutableListOf<DocumentSelection.Range>()
         sorted.forEach { range ->

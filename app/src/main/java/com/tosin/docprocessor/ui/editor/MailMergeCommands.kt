@@ -78,7 +78,7 @@ class MailMergeCommands(
                 else -> Unit
             }
         }
-        session.exportAdapter.adapt(session.documentElements, session.parsedDocument).blocks.forEach(::visitBlock)
+        session.richDocumentForExport().blocks.forEach(::visitBlock)
         return names
     }
 

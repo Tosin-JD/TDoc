@@ -47,7 +47,7 @@ class PrintPaginatorGoldenTest {
             PageSnapshotSerializer.serialize(snapshot.pages),
             """
             pages=1
-            page=0 display=1 section=0 size=595x841 elements=0 headers=0 footers=0 key=_0
+            page=0 display=1 section=0 size=595x841 elements=0 headers=0 footers=0 key=page:0
             """
         )
     }
@@ -62,9 +62,9 @@ class PrintPaginatorGoldenTest {
             PageSnapshotSerializer.serialize(snapshot.pages),
             """
             pages=3
-            page=0 display=1 section=0 size=595x841 elements=0 headers=0 footers=0 key=_0
-            page=1 display=2 section=0 size=595x841 elements=0 headers=0 footers=0 key=_1
-            page=2 display=3 section=0 size=595x841 elements=0 headers=0 footers=0 key=_2
+            page=0 display=1 section=0 size=595x841 elements=0 headers=0 footers=0 key=page:0
+            page=1 display=2 section=0 size=595x841 elements=0 headers=0 footers=0 key=page:1
+            page=2 display=3 section=0 size=595x841 elements=0 headers=0 footers=0 key=page:2
             """
         )
     }

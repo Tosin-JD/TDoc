@@ -17,7 +17,13 @@ internal class LegacyTableProjector(
     private val text: LegacyTextExtractor
 ) {
 
-    fun table(node: BlockNode.Table): DocumentElement.Table {
+    /**
+     * Projects [node] into a flat table. [stableId] is the rich block's
+     * path-derived identity; using it keeps table identity stable across
+     * projection rebuilds so pagination caches and page keys do not churn
+     * (P5-T11).
+     */
+    fun table(node: BlockNode.Table, stableId: String? = null): DocumentElement.Table {
         val rows = node.rows.map { row ->
             row.cells.map { cell -> text.plainText(cell.blocks) }
         }
@@ -70,6 +76,7 @@ internal class LegacyTableProjector(
         // `w:tblHeader` marks a contiguous run of leading rows (WF-T5).
         val headerRowCount = node.rows.takeWhile { it.isHeader }.size
         return DocumentElement.Table(
+            id = stableId ?: java.util.UUID.randomUUID().toString(),
             rows = rows,
             hasHeader = headerRowCount > 0,
             metadata = metadata,

@@ -15,12 +15,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.tosin.docprocessor.domain.model.EditorMode
 import com.tosin.docprocessor.domain.editor.ParagraphFormatState
+import com.tosin.docprocessor.domain.style.StyleLibraryPolicy
 import com.tosin.docprocessor.ui.editor.EditorUiState
 import com.tosin.docprocessor.ui.editor.EditorViewModel
 
@@ -38,7 +39,9 @@ fun ParagraphFormatSheet(
     onDismiss: () -> Unit
 ) {
     val state = uiState.paragraphFormat ?: ParagraphFormatState()
-    val styles = remember { viewModel.paragraphStyleEntries() }
+    val styles = StyleLibraryPolicy.paragraphEntries(uiState.styleCatalogue).ifEmpty {
+        StyleLibraryPolicy.defaultParagraphEntries()
+    }
     FormatSheetHost(onDismiss = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Row(
@@ -59,12 +62,17 @@ fun ParagraphFormatSheet(
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)) {
                 item { SectionLabel("Style") }
                 item {
-                    StyleSection(
+                    StyleLibrarySection(
+                        kind = StyleLibraryPolicy.Kind.PARAGRAPH,
                         entries = styles,
                         currentStyleId = state.styleId,
-                        onApplyStyle = viewModel::applyParagraphStyle,
-                        onSaveStyle = viewModel::saveParagraphStyle,
-                        onDeleteStyle = viewModel::deleteParagraphStyle
+                        canEdit = !uiState.isReadOnly && uiState.editorMode == EditorMode.EDIT,
+                        onApply = { viewModel.applyParagraphStyleById(it) },
+                        onCreateFromSelection = viewModel::createParagraphStyleFromSelection,
+                        onUpdateFromSelection = viewModel::updateParagraphStyleFromSelection,
+                        onRename = viewModel::renameParagraphStyle,
+                        onDelete = viewModel::deleteParagraphStyle,
+                        onValidateName = viewModel::validateParagraphStyleName
                     )
                 }
                 item { SectionLabel("Alignment") }

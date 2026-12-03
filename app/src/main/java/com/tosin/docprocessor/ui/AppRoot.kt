@@ -45,7 +45,11 @@ private data class PendingDraftRestore(
 )
 
 @Composable
-fun AppRoot(incomingUri: Uri? = null) {
+fun AppRoot(
+    incomingUri: Uri? = null,
+    incomingGeneration: Long = 0L,
+    queuedUris: List<Uri> = emptyList()
+) {
     val backStack = remember { mutableStateListOf(Route.HOME) }
     var pendingUri by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingIsNew by rememberSaveable { mutableStateOf(false) }
@@ -60,18 +64,28 @@ fun AppRoot(incomingUri: Uri? = null) {
     // the draft file on disk survives process death and is re-listed.
     var pendingDraftRestore by remember { mutableStateOf<PendingDraftRestore?>(null) }
     var showDraftRecovery by rememberSaveable { mutableStateOf(true) }
+    // Extra documents from a multi-file share, opened one after another.
+    val shareQueue = remember { mutableStateListOf<Uri>() }
+    var showShareQueueHint by remember { mutableStateOf(false) }
     val draftRecoveryViewModel: DraftRecoveryViewModel = hiltViewModel()
     val crashRecoveryViewModel: CrashRecoveryViewModel = hiltViewModel()
     val showCrashPrompt by crashRecoveryViewModel.showPrompt.collectAsState()
     val appContext = LocalContext.current
     val scope = rememberCoroutineScope()
-    LaunchedEffect(incomingUri) {
+    LaunchedEffect(incomingUri, incomingGeneration) {
         if (incomingUri != null) {
             takePersistableDocumentAccess(appContext, incomingUri)
             pendingUri = incomingUri.toString()
             pendingIsNew = false
             pendingTemplateId = null
             if (backStack.last() != Route.EDITOR) backStack.add(Route.EDITOR)
+        }
+        // A share can carry several documents; the editor shows one at a time,
+        // so queue the rest and offer them after the first opens.
+        if (incomingGeneration > 0 || queuedUris.isNotEmpty()) {
+            shareQueue.clear()
+            shareQueue.addAll(queuedUris)
+            showShareQueueHint = shareQueue.isNotEmpty()
         }
     }
     val current = backStack.last()
@@ -189,6 +203,40 @@ fun AppRoot(incomingUri: Uri? = null) {
                 )
             }
         }
+    }
+
+    if (showShareQueueHint && shareQueue.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = {
+                showShareQueueHint = false
+                shareQueue.clear()
+            },
+            title = { Text("More files shared") },
+            text = {
+                Text(
+                    "This share included ${shareQueue.size} more " +
+                            (if (shareQueue.size == 1) "document" else "documents") +
+                            ". Open them one at a time?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val next = shareQueue.removeAt(0)
+                    showShareQueueHint = shareQueue.isNotEmpty()
+                    takePersistableDocumentAccess(appContext, next)
+                    pendingUri = next.toString()
+                    pendingIsNew = false
+                    pendingTemplateId = null
+                    if (backStack.last() != Route.EDITOR) backStack.add(Route.EDITOR)
+                }) { Text("Open next") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showShareQueueHint = false
+                    shareQueue.clear()
+                }) { Text("Not now") }
+            }
+        )
     }
 
     if (showCrashPrompt) {

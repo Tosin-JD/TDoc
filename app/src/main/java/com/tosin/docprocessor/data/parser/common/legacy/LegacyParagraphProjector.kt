@@ -14,26 +14,46 @@ internal class LegacyParagraphProjector(
     private val styles: LegacyStyleMapper
 ) {
 
-    fun paragraphElements(node: BlockNode.Paragraph): List<DocumentElement> {
+    /**
+     * Projects [node] into flat elements. [stableId] is the rich block's
+     * [com.tosin.docprocessor.domain.document.model.DocumentIdentity] id and is
+     * attached to the first emitted paragraph so flat surfaces stay addressable
+     * by model position; continuation fragments keep generated ids.
+     */
+    fun paragraphElements(node: BlockNode.Paragraph, stableId: String? = null): List<DocumentElement> {
         val split = splitFlow(node.inlines)
         if (split.breaks.isEmpty()) {
             val spanResult = spans.spans(node.inlines)
-            return interleaveDrawings(paragraph(node, spanResult), spanResult) + spanResult.bookmarks + spanResult.fields
+            return interleaveDrawings(
+                paragraph(node, spanResult, stableId),
+                spanResult
+            ) + spanResult.bookmarks + spanResult.fields
         }
 
         val result = mutableListOf<DocumentElement>()
         split.segments.forEachIndexed { index, segment ->
             val spanResult = spans.spans(segment)
-            val para = paragraph(node, spanResult)
-            // Keep listLabel only on first segment of the split paragraph
-            result += if (index == 0) {
-                para
-            } else if (para is DocumentElement.Paragraph) {
-                para.copy(listLabel = null)
-            } else {
-                para
+            // Only the first fragment carries the stable block id; later
+            // fragments are distinct flat surfaces and must not share it.
+            // They still need unique ids: passing null let them fall back to
+            // the shared anchor nativeId, producing duplicate element ids
+            // that crash keyed lazy lists ("key already used").
+            val fragmentId = when {
+                index == 0 -> stableId
+                stableId != null -> "$stableId::frag$index"
+                else -> node.anchor?.nativeId?.let { "$it::frag$index" }
             }
-            result += interleaveDrawings(para, spanResult)
+            val para = paragraph(node, spanResult, fragmentId)
+            // Keep listLabel only on first segment of the split paragraph.
+            // interleaveDrawings re-emits the paragraph (split around placed
+            // drawings), so the adjusted copy must be fed into it — adding
+            // `para` separately would duplicate the text and its element id.
+            val adjusted = if (index == 0 || para !is DocumentElement.Paragraph) {
+                para
+            } else {
+                para.copy(listLabel = null)
+            }
+            result += interleaveDrawings(adjusted, spanResult)
             result += spanResult.bookmarks
             result += spanResult.fields
             split.breaks.getOrNull(index)?.let { kind ->
@@ -169,7 +189,11 @@ internal class LegacyParagraphProjector(
         return result.ifEmpty { listOf(para.copy(spans = emptyList())) }
     }
 
-    private fun paragraph(node: BlockNode.Paragraph, spanResult: LegacySpanResult): DocumentElement {
+    private fun paragraph(
+        node: BlockNode.Paragraph,
+        spanResult: LegacySpanResult,
+        stableId: String? = null
+    ): DocumentElement {
         val style = node.style
         val listInfo = node.listMarker?.let { marker ->
             ListInfo(
@@ -196,7 +220,7 @@ internal class LegacyParagraphProjector(
         }
         val hyperlink = spanResult.hyperlink
         return DocumentElement.Paragraph(
-            id = node.anchor?.nativeId ?: UUID.randomUUID().toString(),
+            id = stableId ?: node.anchor?.nativeId ?: UUID.randomUUID().toString(),
             spans = spanResult.spans,
             // The authored/rendered label stays here; continuation fragments of
             // a split paragraph deliberately keep listInfo but clear this label.

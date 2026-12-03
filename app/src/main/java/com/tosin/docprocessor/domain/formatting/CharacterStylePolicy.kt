@@ -24,8 +24,15 @@ object CharacterStylePolicy {
     fun catalog(
         textStyles: Map<String, TextStyle>
     ): List<CharacterStyleEntry> = textStyles
-        .map { (id, style) -> CharacterStyleEntry(id = id, name = id, style = style) }
-        .sortedBy { it.name }
+        .map { (id, style) ->
+            CharacterStyleEntry(
+                id = style.characterStyleId ?: id,
+                name = style.characterStyleName ?: id,
+                style = style
+            )
+        }
+        .sortedBy { it.name.lowercase() }
+        .distinctBy { it.id }
 
     /** Converts a rich [TextStyle] into an applicable [CharacterFormat] patch. */
     fun toPatch(style: TextStyle): CharacterFormat = CharacterFormat(

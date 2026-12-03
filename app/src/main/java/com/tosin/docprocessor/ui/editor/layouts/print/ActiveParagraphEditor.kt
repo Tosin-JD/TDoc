@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,8 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -27,12 +24,10 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tosin.docprocessor.core.color.DocumentColorTokens
-import com.tosin.docprocessor.domain.editor.CaretDirection
 import com.tosin.docprocessor.domain.editor.DocumentSelection
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.model.layout.PositionedElement
 import com.tosin.docprocessor.domain.pagination.UnitConverter
-import com.tosin.docprocessor.ui.editor.LocalSelectionDragController
 import com.tosin.docprocessor.ui.editor.renderer.DocumentTextStyleMapper
 import com.tosin.docprocessor.ui.editor.renderer.ThumbTextField
 
@@ -62,6 +57,8 @@ internal fun ActiveParagraphEditor(
     onSelectAllConsumed: () -> Unit = {},
     onPendingFocusConsumed: () -> Unit = {},
     activeSelection: DocumentSelection? = null,
+    selectionOffsetBase: Int = positionedElement.charStart,
+    markerLabel: String? = paragraph.listLabel,
     modifier: Modifier = Modifier
 ) {
     val styleMapper = remember { DocumentTextStyleMapper() }
@@ -76,7 +73,7 @@ internal fun ActiveParagraphEditor(
     }
 
     val initialCaret = (absoluteCaretOffset
-        ?: (positionedElement.charStart + textModel.text.length)) - positionedElement.charStart
+        ?: (selectionOffsetBase + textModel.text.length)) - selectionOffsetBase
     var textFieldValue by remember(positionedElement.elementId) {
         mutableStateOf(
             TextFieldValue(
@@ -89,11 +86,11 @@ internal fun ActiveParagraphEditor(
     // Resync when the logical element's text changes without a remount
     // (e.g. forward merge into the element being edited); skip during IME
     // composition. Honors a pending absolute caret offset when present.
-    LaunchedEffect(textModel.text, positionedElement.charStart, positionedElement.charEnd) {
+    LaunchedEffect(textModel.text, selectionOffsetBase, positionedElement.charEnd) {
         if (textFieldValue.composition == null && textFieldValue.text != textModel.text.text) {
             val caret = ((absoluteCaretOffset
-                ?: (positionedElement.charStart + textFieldValue.selection.end))
-                    - positionedElement.charStart).coerceIn(0, textModel.text.length)
+                ?: (selectionOffsetBase + textFieldValue.selection.end))
+                    - selectionOffsetBase).coerceIn(0, textModel.text.length)
             textFieldValue = TextFieldValue(
                 annotatedString = textModel.text,
                 selection = TextRange(caret)
@@ -107,7 +104,7 @@ internal fun ActiveParagraphEditor(
                 elementId = positionedElement.logicalElementId,
                 value = value,
                 kind = DocumentSelection.Kind.PARAGRAPH_TEXT,
-                offsetBase = positionedElement.charStart
+                offsetBase = selectionOffsetBase
             )
         )
     }
@@ -119,59 +116,15 @@ internal fun ActiveParagraphEditor(
             selection = activeSelection,
             elementId = positionedElement.logicalElementId,
             current = textFieldValue,
-            offsetBase = positionedElement.charStart
+            offsetBase = selectionOffsetBase
         )?.let { textFieldValue = it }
-    }
-
-    val dragController = LocalSelectionDragController.current
-    val surfaceKey = printSurfaceKey(positionedElement)
-    DisposableEffect(surfaceKey, dragController) {
-        onDispose { dragController?.unregister(surfaceKey) }
-    }
-    val dragHandleCallback = handleDragPosition(
-        dragController = dragController,
-        surfaceKey = surfaceKey,
-        elementId = positionedElement.logicalElementId,
-        selection = activeSelection,
-        fieldSelection = textFieldValue.selection,
-        offsetBase = positionedElement.charStart
-    )
-
-    val entryEndOffset = positionedElement.charEnd
-        .takeIf { it > positionedElement.charStart }
-        ?: (positionedElement.charStart + textModel.text.length)
-    val textLayoutCallback = dragController?.let { controller ->
-        { layout: androidx.compose.ui.text.TextLayoutResult, bounds: androidx.compose.ui.geometry.Rect ->
-            reportPrintTextLayout(
-                dragController = controller,
-                surfaceKey = surfaceKey,
-                elementId = positionedElement.logicalElementId,
-                kind = DocumentSelection.Kind.PARAGRAPH_TEXT,
-                layout = layout,
-                bounds = bounds,
-                contentStart = positionedElement.charStart,
-                contentEnd = entryEndOffset
-            )
-        }
-    }
-    val navigationCallback = dragController?.let { controller ->
-        { value: TextFieldValue, direction: CaretDirection ->
-            reportPrintNavigationKey(
-                controller = controller,
-                surfaceKey = surfaceKey,
-                elementId = positionedElement.logicalElementId,
-                value = value,
-                direction = direction,
-                offsetBase = positionedElement.charStart
-            )
-        }
     }
 
     // Applies a one-shot pending caret (split/merge/paste/delete) exactly
     // once, then releases it so later edits are not snapped back.
     LaunchedEffect(absoluteCaretOffset) {
         if (absoluteCaretOffset != null) {
-            val local = (absoluteCaretOffset - positionedElement.charStart)
+            val local = (absoluteCaretOffset - selectionOffsetBase)
                 .coerceIn(0, textFieldValue.text.length)
             if (textFieldValue.selection != TextRange(local)) {
                 textFieldValue = textFieldValue.copy(selection = TextRange(local))
@@ -192,13 +145,13 @@ internal fun ActiveParagraphEditor(
 
     val selectionCallback: (TextFieldValue) -> Unit = { reportSelection(it) }
     val enterCallback: (TextFieldValue) -> Boolean = { value ->
-        onEnterKey(positionedElement.charStart + value.selection.end)
+        onEnterKey(selectionOffsetBase + value.selection.end)
         true
     }
     val deleteCallback: (TextFieldValue, Boolean) -> Boolean = { value, backward ->
         val offset = value.selection.end
         val atBoundary = value.selection.collapsed && if (backward) {
-            positionedElement.charStart == 0 && offset == 0 && canMergeBackward
+            selectionOffsetBase == 0 && offset == 0 && canMergeBackward
         } else {
             offset == textFieldValue.text.length && canMergeForward
         }
@@ -223,11 +176,11 @@ internal fun ActiveParagraphEditor(
             modifier = modifier
         )
     ) {
-        if (paragraph.listLabel != null) {
+        if (markerLabel != null) {
             val labelFontSize = (12f * pageScale).sp
             Row(modifier = Modifier.matchParentSize()) {
                 Text(
-                    text = "${paragraph.listLabel} ",
+                    text = "$markerLabel ",
                     style = textModel.textStyle.copy(
                         fontSize = labelFontSize,
                         color = Color(tokens.contentText)
@@ -243,22 +196,7 @@ internal fun ActiveParagraphEditor(
                     onSelectionChange = selectionCallback,
                     onEnterKey = enterCallback,
                     onBoundaryDelete = deleteCallback,
-                    onHandleDragPosition = dragHandleCallback,
-                    onHandleDragEnd = { dragController?.end() },
-                    onTextLayoutResult = textLayoutCallback,
-                    onNavigationKey = navigationCallback,
-                    modifier = Modifier
-                        .weight(1f)
-                        .onGloballyPositioned { coords ->
-                            dragController?.register(
-                                surfaceKey = surfaceKey,
-                                elementId = positionedElement.logicalElementId,
-                                bounds = coords.boundsInRoot(),
-                                startOffset = positionedElement.charStart,
-                                endOffset = entryEndOffset
-                            )
-                        }
-                        .focusRequester(focusRequester),
+                    modifier = Modifier.weight(1f).focusRequester(focusRequester),
                     textStyle = textModel.textStyle.copy(
                         textAlign = textModel.textAlign,
                         color = Color(tokens.contentText),
@@ -282,22 +220,7 @@ internal fun ActiveParagraphEditor(
                 onSelectionChange = selectionCallback,
                 onEnterKey = enterCallback,
                 onBoundaryDelete = deleteCallback,
-                onHandleDragPosition = dragHandleCallback,
-                onHandleDragEnd = { dragController?.end() },
-                onTextLayoutResult = textLayoutCallback,
-                onNavigationKey = navigationCallback,
-                modifier = Modifier
-                    .matchParentSize()
-                    .onGloballyPositioned { coords ->
-                        dragController?.register(
-                            surfaceKey = surfaceKey,
-                            elementId = positionedElement.logicalElementId,
-                            bounds = coords.boundsInRoot(),
-                            startOffset = positionedElement.charStart,
-                            endOffset = entryEndOffset
-                        )
-                    }
-                    .focusRequester(focusRequester),
+                modifier = Modifier.matchParentSize().focusRequester(focusRequester),
                 textStyle = textModel.textStyle.copy(
                     textAlign = textModel.textAlign,
                     color = Color(tokens.contentText),

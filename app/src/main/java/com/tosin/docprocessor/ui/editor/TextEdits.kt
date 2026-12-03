@@ -25,6 +25,7 @@ import com.tosin.docprocessor.ui.editor.renderer.AnnotatedStringMappers
 class TextEdits(
     private val session: EditorSession
 ) {
+
     /**
      * Commits a paragraph's edited field content (TODO6).
      *
@@ -56,8 +57,7 @@ class TextEdits(
             showHiddenText = showHiddenText ?: session.uiState.value.showHiddenText
         )
         if (spans != element.spans) {
-            currentList[index] = element.copy(spans = spans)
-            session.applyMutation(currentList, "edit text", coalesceKey = "text:${element.id}")
+            commitSpansUpdate(element.id, spans, "edit text")
         }
         if (!isComposing) clearPendingFormat()
     }
@@ -91,16 +91,7 @@ class TextEdits(
             showHiddenText = showHiddenText ?: session.uiState.value.showHiddenText
         )
         if (spans != originalSpans || TextSpanPolicy.text(spans) != element.text) {
-            currentList[index] = element.copy(
-                text = TextSpanPolicy.text(spans),
-                spans = spans
-            )
-            session.applyMutation(
-                currentList,
-                "edit heading",
-                coalesceKey = "text:${element.id}",
-                refreshOutline = true
-            )
+            commitSpansUpdate(element.id, spans, "edit heading", refreshOutline = true)
         }
         if (!isComposing) clearPendingFormat()
     }
@@ -152,8 +143,7 @@ class TextEdits(
             )
         )
         if (mergedSpans != element.spans) {
-            currentList[index] = element.copy(spans = mergedSpans)
-            session.applyMutation(currentList, "edit text", coalesceKey = "text:$logicalId")
+            commitSpansUpdate(element.id, mergedSpans, "edit text")
         }
         if (!isComposing) clearPendingFormat()
     }
@@ -199,7 +189,7 @@ class TextEdits(
             pendingFocusElementId = result.secondElementId,
             pendingFocusOffset = 0
         )
-        session.applyMutation(elements, "split block", refreshOutline = true)
+        session.commitProjectedTransform("split block", elements, refreshOutline = true)
     }
 
     fun mergeBlockBackward(elementId: String) = mergeBlock(elementId, backward = true)
@@ -221,7 +211,7 @@ class TextEdits(
                     pendingFocusElementId = result.caretElementId,
                     pendingFocusOffset = result.caretOffset
                 )
-                session.applyMutation(result.elements, "merge blocks", refreshOutline = true)
+                session.commitProjectedTransform("merge blocks", result.elements, refreshOutline = true)
             }
 
             BlockMergePolicy.MergeResult.Blocked -> session.emit("Cannot merge across this element")
@@ -241,7 +231,7 @@ class TextEdits(
         if (index < 0) return
         val caret = session.uiState.value.activeSelection?.takeIf { it.elementId == anchorId && it.collapsed }?.end
         val next = DocumentBreakPolicy.insertBreak(session.documentElements, index, kind, caret, sectionType)
-        session.applyMutation(next, "insert break", refreshOutline = true)
+        session.commitProjectedTransform("insert break", next, refreshOutline = true)
     }
 
     fun moveElementById(elementId: String, targetElementIndex: Int) {
@@ -249,11 +239,8 @@ class TextEdits(
         val from = session.documentElements.indexOfFirst { it.id == elementId }
         if (from < 0) return
         val to = BlockReorderPolicy.normalizedTarget(from, targetElementIndex, session.documentElements.size) ?: return
-        session.applyMutation(
-            DocumentEditCommands.moveBlock(session.documentElements, from, to),
-            "move block",
-            refreshOutline = true
-        )
+        val next = DocumentEditCommands.moveBlock(session.documentElements, from, to)
+        session.commitProjectedTransform("move block", next, refreshOutline = true)
     }
 
     fun pastePlainText(text: String) {
@@ -278,10 +265,7 @@ class TextEdits(
                     TextSpanPolicy.length(spans)
                 }
                 spans = TextSpanPolicy.insertText(spans, caret, normalized)
-                session.applyMutation(
-                    session.documentElements.toMutableList().also { it[index] = element.copy(spans = spans) },
-                    "paste"
-                )
+                commitSpansUpdate(elementId, spans, "paste")
                 focusCaretAt(elementId, caret + normalized.length, DocumentSelection.Kind.PARAGRAPH_TEXT)
             }
 
@@ -297,16 +281,7 @@ class TextEdits(
                 val to = if (hasSelection) selection.max.coerceIn(caret, contentLength) else caret
                 var merged = TextSpanPolicy.removeRange(contentSpans, caret, to)
                 merged = TextSpanPolicy.insertText(merged, caret, normalized)
-                session.applyMutation(
-                    session.documentElements.toMutableList().also {
-                        it[index] = element.copy(
-                            text = TextSpanPolicy.text(merged),
-                            spans = merged
-                        )
-                    },
-                    "paste",
-                    refreshOutline = true
-                )
+                commitSpansUpdate(elementId, merged, "paste", refreshOutline = true)
                 focusCaretAt(elementId, caret + normalized.length, DocumentSelection.Kind.HEADING_TEXT)
             }
 
@@ -348,5 +323,25 @@ class TextEdits(
             pendingFocusElementId = elementId,
             pendingFocusOffset = contentOffset
         )
+    }
+
+    /**
+     * Commits edited [spans] onto the rich block addressed by [elementId].
+     *
+     * Flat paragraph/heading element ids are the rich block's
+     * [StableNodeId] (path-derived or source-anchor native id), so the update
+     * targets the block directly instead of round-tripping the whole flat
+     * list through the migration adapter (P5-T05). Elements whose id does
+     * not resolve to an editable rich block — richBlock carriers such as note
+     * separators and suppressed index entries — are a no-op, matching the
+     * previous adapter behaviour where their flat span edits were ignored.
+     */
+    private fun commitSpansUpdate(
+        elementId: String,
+        spans: List<TextSpan>,
+        label: String,
+        refreshOutline: Boolean = false
+    ) {
+        session.commitRichSpanUpdates(label, mapOf(elementId to spans), refreshOutline)
     }
 }

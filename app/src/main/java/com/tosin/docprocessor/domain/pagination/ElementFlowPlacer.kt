@@ -79,6 +79,7 @@ internal class ElementFlowPlacer(
                     element = currentElement,
                     availableHeightPt = availableSpace,
                     widthPt = dimensions.printableWidth,
+                    pageBodyHeightPt = dimensions.bodyHeight,
                     letterSpacingPt = dimensions.docGridCharSpacePt
                 )
 

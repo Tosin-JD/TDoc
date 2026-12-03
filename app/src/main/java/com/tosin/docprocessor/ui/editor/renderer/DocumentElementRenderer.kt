@@ -2,7 +2,8 @@ package com.tosin.docprocessor.ui.editor.renderer
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import com.tosin.docprocessor.domain.editor.DocumentSelection
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.TextLayoutResult
 import com.tosin.docprocessor.domain.document.model.StyleCatalogue
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.typography.TypographyMode
@@ -18,52 +19,23 @@ import com.tosin.docprocessor.ui.editor.EditorViewModel
 @Composable
 public fun DocumentElementRenderer(
     element: DocumentElement,
-    index: Int,
     viewModel: EditorViewModel,
     isEditable: Boolean,
     showGridlines: Boolean = true,
     showHiddenText: Boolean = false,
-    activeSelection: DocumentSelection? = null,
-    pendingFocusElementId: String? = null,
-    pendingFocusOffset: Int = 0,
-    pendingSelectAllElementId: String? = null,
     styleCatalogue: StyleCatalogue? = null,
-    textStyleMapper: DocumentTextStyleMapper = remember { DocumentTextStyleMapper() }
+    textStyleMapper: DocumentTextStyleMapper = remember { DocumentTextStyleMapper() },
+    /** Paints-time glyph layout/bounds, used for selection geometry. */
+    onParagraphTextLayout: ((TextLayoutResult, Rect) -> Unit)? = null
 ) {
     when (element) {
         is DocumentElement.Paragraph -> ParagraphElementEditor(
             element = element,
-            index = index,
-            isEditable = isEditable,
             showHiddenText = showHiddenText,
-            activeSelection = activeSelection,
-            pendingFocusElementId = pendingFocusElementId,
-            pendingFocusOffset = pendingFocusOffset,
-            pendingSelectAllElementId = pendingSelectAllElementId,
-            callbacks = ParagraphEditorCallbacks(
-                onSelectionChange = { viewModel.setActiveSelection(it) },
-                onTextChange = { i, value ->
-                    viewModel.updateParagraph(
-                        i,
-                        value.annotatedString,
-                        caretOffset = value.selection.end,
-                        isComposing = value.composition != null
-                    )
-                },
-                onSplitAtCaret = { id, offset -> viewModel.splitBlockAtCaret(id, offset) },
-                onMergeBackward = { id -> viewModel.mergeBlockBackward(id) },
-                onMergeForward = { id -> viewModel.mergeBlockForward(id) },
-                onConsumePendingFocus = { viewModel.consumePendingFocus() },
-                onConsumeSelectAllRequest = { viewModel.consumeSelectAllRequest() },
-                onSelectAll = { viewModel.requestSelectAll() },
-                onFocusChanged = { focused ->
-                    if (focused) viewModel.setFocusedElement(element.id)
-                    else viewModel.clearFocusedElement(element.id)
-                }
-            ),
             catalogue = styleCatalogue,
             typographyMode = TypographyMode.MOBILE_REFLOW,
-            textStyleMapper = textStyleMapper
+            textStyleMapper = textStyleMapper,
+            onTextLayout = onParagraphTextLayout
         )
 
         is DocumentElement.Table -> TableElementEditor(
@@ -71,6 +43,11 @@ public fun DocumentElementRenderer(
             isEditable = isEditable,
             showGridlines = showGridlines,
             onSelectCell = { row, col -> viewModel.setActiveTableCell(row, col) },
+            activeCell = viewModel.activeTableCell,
+            onActivateCell = { row, col -> viewModel.setActiveTableCell(row, col) },
+            onMoveCell = { rowDelta, columnDelta ->
+                viewModel.moveActiveTableCell(rowDelta, columnDelta)
+            },
             onCellEdit = { row, col, content -> viewModel.updateTableCell(element.id, row, col, content) },
             menuActions = TableContextMenuActions(
                 onInsertRow = { atBeginning -> viewModel.insertTableRow(atBeginning = atBeginning) },
@@ -103,34 +80,7 @@ public fun DocumentElementRenderer(
 
         is DocumentElement.SectionHeader -> SectionHeaderElementEditor(
             element = element,
-            index = index,
-            isEditable = isEditable,
             showHiddenText = showHiddenText,
-            activeSelection = activeSelection,
-            pendingFocusElementId = pendingFocusElementId,
-            pendingFocusOffset = pendingFocusOffset,
-            pendingSelectAllElementId = pendingSelectAllElementId,
-            callbacks = SectionHeaderEditorCallbacks(
-                onSelectionChange = { viewModel.setActiveSelection(it) },
-                onTextChange = { i, value ->
-                    viewModel.updateSectionHeader(
-                        i,
-                        value.annotatedString,
-                        caretOffset = value.selection.end,
-                        isComposing = value.composition != null
-                    )
-                },
-                onSplitAtCaret = { id, offset -> viewModel.splitBlockAtCaret(id, offset) },
-                onMergeBackward = { id -> viewModel.mergeBlockBackward(id) },
-                onMergeForward = { id -> viewModel.mergeBlockForward(id) },
-                onConsumePendingFocus = { viewModel.consumePendingFocus() },
-                onConsumeSelectAllRequest = { viewModel.consumeSelectAllRequest() },
-                onSelectAll = { viewModel.requestSelectAll() },
-                onFocusChanged = { focused ->
-                    if (focused) viewModel.setFocusedElement(element.id)
-                    else viewModel.clearFocusedElement(element.id)
-                }
-            ),
             catalogue = styleCatalogue,
             typographyMode = TypographyMode.MOBILE_REFLOW,
             textStyleMapper = textStyleMapper

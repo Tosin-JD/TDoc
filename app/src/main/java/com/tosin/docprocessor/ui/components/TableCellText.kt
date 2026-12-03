@@ -1,34 +1,33 @@
 package com.tosin.docprocessor.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.tosin.docprocessor.core.color.DocumentColorTokens
 import com.tosin.docprocessor.core.color.DocumentTextColorResolver
 import com.tosin.docprocessor.domain.document.model.style.TableBorderSide
+import com.tosin.docprocessor.domain.editor.DocumentAccessibilityPolicy
 import com.tosin.docprocessor.domain.typography.TypographyMode
 import com.tosin.docprocessor.ui.editor.renderer.AnnotatedStringMappers
-import com.tosin.docprocessor.ui.editor.renderer.ThumbTextField
 
 /**
  * Renders one cell's text with document-authored alignment, wrap and padding.
- * Editable cells use [EditableCellText] so every edit still goes through
- * `ThumbTextField` and the editor's mutation funnel.
+ *
+ * P5-T04/P5-T09: a cell never owns an IME field. It is plain selectable text;
+ * an in-place edit is raised through [onCellEdit] as an "activate this cell"
+ * signal that the document-wide native surface services. Keeping cells as
+ * plain text is what lets mobile edit mode contain no `ThumbTextField`.
  */
 @Composable
 internal fun CellText(
@@ -37,7 +36,9 @@ internal fun CellText(
     isDarkMode: Boolean,
     isEditable: Boolean = false,
     onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
-    typographyMode: TypographyMode = TypographyMode.PRINT
+    typographyMode: TypographyMode = TypographyMode.PRINT,
+    /** Rendered instead of the painted text for the cell being edited. */
+    nativeEditor: (@Composable () -> Unit)? = null
 ) {
     val cell = placement.cell
     // Effective local background for contrast: cell fill → table fill → page.
@@ -65,16 +66,41 @@ internal fun CellText(
                 end = cell.paddingFor(TableBorderSide.RIGHT).dp,
                 bottom = cell.paddingFor(TableBorderSide.BOTTOM).dp
             )
-            .fillMaxWidth(),
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = DocumentAccessibilityPolicy.tableCellDescription(
+                    row = placement.rowIndex,
+                    column = placement.columnIndex,
+                    text = cell.text,
+                    rowSpan = cell.rowSpan,
+                    columnSpan = cell.colSpan
+                )
+                if (isEditable && onCellEdit != null) {
+                    // TalkBack can activate the cell; the document-wide native
+                    // surface then owns the caret and IME.
+                    onClick(label = "Edit cell") {
+                        onCellEdit(placement.rowIndex, placement.columnIndex, annotated
+                            ?: AnnotatedString(cell.text))
+                        true
+                    }
+                }
+            }
+            .then(
+                if (isEditable && onCellEdit != null) {
+                    Modifier.clickable {
+                        onCellEdit(placement.rowIndex, placement.columnIndex, annotated
+                            ?: AnnotatedString(cell.text))
+                    }
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = cell.verticalAlignment.toAlignment()
     ) {
         when {
-            isEditable && onCellEdit != null -> EditableCellText(
-                placement = placement,
-                text = annotated ?: AnnotatedString(cell.text),
-                fallbackColor = fallbackColor,
-                onCellEdit = onCellEdit
-            )
+            // P5-T04: the active cell's text is owned by the native IME surface
+            // so the caret and selection are real, not painted approximations.
+            nativeEditor != null -> nativeEditor()
 
             annotated != null && annotated.isNotEmpty() -> Text(
                 text = annotated,
@@ -97,45 +123,4 @@ internal fun CellText(
             )
         }
     }
-}
-
-/**
- * In-place cell editor (WF-C23): a [ThumbTextField] bound to the cell's
- * styled [AnnotatedString]. Every change is committed through [onCellEdit]
- * (grid coordinates) so edits flow through the standard mutation funnel;
- * `\n` stays a soft line break inside the cell.
- */
-@Composable
-private fun EditableCellText(
-    placement: CellPlacement,
-    text: AnnotatedString,
-    fallbackColor: Color,
-    onCellEdit: (row: Int, col: Int, content: AnnotatedString) -> Unit
-) {
-    val cell = placement.cell
-    var value by remember(placement.rowIndex, placement.columnIndex) {
-        mutableStateOf(TextFieldValue(text))
-    }
-    // Resync only when the model text diverges (external edits); the field's
-    // own commits round-trip to the same plain text and must not reset the
-    // caret. Mirrors the paragraph editor's resync policy.
-    LaunchedEffect(text) {
-        if (value.composition == null && value.text != text.text) {
-            val cursor = value.selection.end.coerceIn(0, text.text.length)
-            value = TextFieldValue(text, TextRange(cursor))
-        }
-    }
-    ThumbTextField(
-        value = value,
-        onValueChange = {
-            value = it
-            onCellEdit(placement.rowIndex, placement.columnIndex, it.annotatedString)
-        },
-        modifier = Modifier.fillMaxWidth(),
-        textStyle = TextStyle(
-            color = fallbackColor,
-            textAlign = cell.alignment.toTextAlign()
-        ),
-        cursorColor = MaterialTheme.colorScheme.primary
-    )
 }

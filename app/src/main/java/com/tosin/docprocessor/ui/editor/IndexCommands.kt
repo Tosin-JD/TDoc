@@ -34,7 +34,7 @@ class IndexCommands(
 
     /** Regenerates the existing TOC in place, or inserts one (WF-L7). */
     fun updateTableOfContents() {
-        val hasToc = session.exportAdapter.adapt(session.documentElements, session.parsedDocument).blocks
+        val hasToc = session.richDocumentForExport().blocks
             .filterIsInstance<BlockNode.IndexBlock>()
             .any { it.kind == IndexKind.TABLE_OF_CONTENTS }
         if (!hasToc) {

@@ -3,7 +3,6 @@ package com.tosin.docprocessor.ui.editor.layouts.print
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,8 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -23,12 +20,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 import com.tosin.docprocessor.core.color.DocumentColorTokens
-import com.tosin.docprocessor.domain.editor.CaretDirection
 import com.tosin.docprocessor.domain.editor.DocumentSelection
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.model.layout.PositionedElement
 import com.tosin.docprocessor.domain.pagination.UnitConverter
-import com.tosin.docprocessor.ui.editor.LocalSelectionDragController
 import com.tosin.docprocessor.ui.editor.renderer.ThumbTextField
 
 /**
@@ -99,46 +94,6 @@ internal fun ActiveHeaderEditor(
             current = textFieldValue,
             offsetBase = 0
         )?.let { textFieldValue = it }
-    }
-
-    val dragController = LocalSelectionDragController.current
-    val surfaceKey = printSurfaceKey(positionedElement)
-    DisposableEffect(surfaceKey, dragController) {
-        onDispose { dragController?.unregister(surfaceKey) }
-    }
-    val dragHandleCallback = handleDragPosition(
-        dragController = dragController,
-        surfaceKey = surfaceKey,
-        elementId = positionedElement.logicalElementId,
-        selection = activeSelection,
-        fieldSelection = textFieldValue.selection,
-        offsetBase = 0
-    )
-    val textLayoutCallback = dragController?.let { controller ->
-        { layout: androidx.compose.ui.text.TextLayoutResult, bounds: androidx.compose.ui.geometry.Rect ->
-            reportPrintTextLayout(
-                dragController = controller,
-                surfaceKey = surfaceKey,
-                elementId = positionedElement.logicalElementId,
-                kind = DocumentSelection.Kind.HEADING_TEXT,
-                layout = layout,
-                bounds = bounds,
-                contentStart = 0,
-                contentEnd = header.text.length
-            )
-        }
-    }
-    val navigationCallback = dragController?.let { controller ->
-        { value: TextFieldValue, direction: CaretDirection ->
-            reportPrintNavigationKey(
-                controller = controller,
-                surfaceKey = surfaceKey,
-                elementId = positionedElement.logicalElementId,
-                value = value,
-                direction = direction,
-                offsetBase = 0
-            )
-        }
     }
 
     // Applies a one-shot pending caret (split/merge/paste/delete) exactly
@@ -213,22 +168,7 @@ internal fun ActiveHeaderEditor(
             onSelectionChange = selectionCallback,
             onEnterKey = enterCallback,
             onBoundaryDelete = deleteCallback,
-            onHandleDragPosition = dragHandleCallback,
-            onHandleDragEnd = { dragController?.end() },
-            onTextLayoutResult = textLayoutCallback,
-            onNavigationKey = navigationCallback,
-            modifier = Modifier
-                .matchParentSize()
-                .onGloballyPositioned { coords ->
-                    dragController?.register(
-                        surfaceKey = surfaceKey,
-                        elementId = positionedElement.logicalElementId,
-                        bounds = coords.boundsInRoot(),
-                        startOffset = 0,
-                        endOffset = header.text.length
-                    )
-                }
-                .focusRequester(focusRequester),
+            modifier = Modifier.matchParentSize().focusRequester(focusRequester),
             textStyle = TextStyle(
                 fontSize = scaledFontSize,
                 lineHeight = scaledLineHeight,

@@ -7,8 +7,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.tosin.docprocessor.domain.editor.DocumentSelection
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.model.layout.PositionedElement
+import com.tosin.docprocessor.domain.model.layout.layout
 import com.tosin.docprocessor.domain.pagination.UnitConverter
 
 /* Canvas decorations painted above the page content. */
@@ -22,15 +24,6 @@ internal fun DrawScope.drawSelectionHighlight(rects: List<Rect>, color: Color) {
             size = Size(rect.width, rect.height)
         )
     }
-}
-
-/** TODO2 Phase 4: a blinking-free caret rectangle painted in the canvas pass. */
-internal fun DrawScope.drawTextCursor(x: Float, y: Float, height: Float, color: Color) {
-    drawRect(
-        color = color,
-        topLeft = Offset(x, y),
-        size = Size(1.5.dp.toPx(), height)
-    )
 }
 
 /** WF-B29: selection outlines around non-text objects. */

@@ -2,23 +2,19 @@ package com.tosin.docprocessor.ui.editor
 
 import android.net.Uri
 import com.tosin.docprocessor.data.local.entities.RecentFile
+import com.tosin.docprocessor.core.perf.StageTimer
+import com.tosin.docprocessor.domain.diagnostics.DiagnosticEvent
 import com.tosin.docprocessor.domain.document.DocumentOutputTarget
-import com.tosin.docprocessor.domain.document.DiagnosticsSummary
 import com.tosin.docprocessor.domain.document.ParseResult
 import com.tosin.docprocessor.domain.document.SaveAsDocumentPolicy
 import com.tosin.docprocessor.domain.document.SaveAsResult
 import com.tosin.docprocessor.domain.document.model.ParsedDocument
 import com.tosin.docprocessor.domain.editor.AutosavePolicy
-import com.tosin.docprocessor.domain.model.DocumentData
 import com.tosin.docprocessor.domain.model.MimeTypes
 import com.tosin.docprocessor.domain.model.EditorMode
-import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.data.writer.DocumentOutputFormatResolver
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Opens, creates, saves, and closes documents through the repository.
@@ -37,12 +33,27 @@ class DocumentLifecycle(
 ) {
     fun onFilePicked(uri: Uri?) {
         uri?.let {
+            val previous = session.currentUri
+            val hasUnsaved = session.uiState.value.hasUnsavedChanges
             session.currentUri = it
             session.currentDocumentUri.value = it
             session.scope.launch(Dispatchers.IO) {
+                // An external open can land while the current document has
+                // unsaved edits; write those out first so switching documents
+                // never discards the user's work.
+                if (hasUnsaved && previous != null && previous != it &&
+                    !session.uiState.value.isReadOnly
+                ) {
+                    if (!writeDocumentToUri(previous)) {
+                        session.emit("Could not save the previous document before opening the shared file.")
+                    }
+                }
                 session._uiState.value = session._uiState.value.copy(isLoading = true, errorMessage = null)
                 try {
-                    applyParseResult(it, session.documentRepository.readDocumentFromUri(it))
+                    val result = StageTimer.measureSuspend(DiagnosticEvent.Stage.PARSE) {
+                        session.documentRepository.readDocumentFromUri(it)
+                    }
+                    applyParseResult(it, result)
                 } catch (e: Exception) {
                     session._uiState.value = session._uiState.value.copy(
                         errorMessage = e.message ?: "Failed to load file"
@@ -79,7 +90,10 @@ class DocumentLifecycle(
                     // Parse the written package back so documentElements,
                     // parsedDocument and diagnostics come from the exact same
                     // path as opening an existing file.
-                    applyParseResult(it, session.documentRepository.readDocumentFromUri(it))
+                    val created = StageTimer.measureSuspend(DiagnosticEvent.Stage.PARSE) {
+                        session.documentRepository.readDocumentFromUri(it)
+                    }
+                    applyParseResult(it, created)
                 } catch (e: Exception) {
                     session._uiState.value = session._uiState.value.copy(
                         errorMessage = e.message ?: "Failed to create document"
@@ -89,61 +103,6 @@ class DocumentLifecycle(
                     session._uiState.value = session._uiState.value.copy(isLoading = false)
                 }
             }
-        }
-    }
-
-    fun loadDocument(filePath: String) {
-        session.scope.launch(Dispatchers.IO) {
-            session._uiState.value = session._uiState.value.copy(isLoading = true, errorMessage = null)
-            session.documentRepository.loadDocument(filePath)
-                .catch { exception ->
-                    session._uiState.value = session._uiState.value.copy(
-                        isLoading = false,
-                        errorMessage = exception.message ?: "Unknown error"
-                    )
-                    session.emit("Load failed: ${exception.localizedMessage}")
-                }
-                .collect { document ->
-                    session.imageLoader?.clearNow()
-                    withContext(Dispatchers.Main) {
-                        session.editHistory.clear()
-                        session.documentElements = document.elements
-                        session.parsedDocument = session.exportAdapter.adapt(document.elements)
-                        session._diagnostics.value = document.diagnostics
-                        session._uiState.value = session._uiState.value.copy(
-                            isReadOnly = false,
-                            diagnostics = DiagnosticsSummary.from(document.diagnostics)
-                        )
-                        session.refreshHistoryFlags()
-                    }
-                    session._currentDocument.value = document
-                    session.syncDocumentState(document, hasUnsavedChanges = false)
-                    session._uiState.value = session._uiState.value.copy(isLoading = false)
-                    requestLayout(true)
-                }
-        }
-    }
-
-    fun saveDocument() {
-        val document = session._currentDocument.value?.copy(content = session.documentElements) ?: run {
-            session.emit("No document to save.")
-            return
-        }
-        session.scope.launch(Dispatchers.IO) {
-            session._uiState.value = session._uiState.value.copy(isSaving = true, errorMessage = null)
-            session.documentRepository.saveDocument(document)
-                .catch { exception ->
-                    session._uiState.value = session._uiState.value.copy(
-                        isSaving = false,
-                        errorMessage = exception.message ?: "Unknown error"
-                    )
-                    session.emit("Save failed: ${exception.localizedMessage}")
-                }
-                .collect {
-                    session.syncDocumentState(document, hasUnsavedChanges = false)
-                    session.emit("File saved successfully!")
-                    session._uiState.value = session._uiState.value.copy(isSaving = false)
-                }
         }
     }
 
@@ -162,7 +121,7 @@ class DocumentLifecycle(
         session.scope.launch(Dispatchers.IO) {
             session._uiState.value = session._uiState.value.copy(isSaving = true, errorMessage = null)
             try {
-                if (writeDocumentToUri(uri, session.documentElements)) {
+                if (writeDocumentToUri(uri)) {
                     session.syncDocumentState(hasUnsavedChanges = false)
                     session.emit("File saved successfully!")
                 }
@@ -176,7 +135,7 @@ class DocumentLifecycle(
         session.scope.launch(Dispatchers.IO) {
             session._uiState.value = session._uiState.value.copy(isSaving = true)
             try {
-                if (writeDocumentToUri(uri, session.documentElements)) {
+                if (writeDocumentToUri(uri)) {
                     session.currentUri = uri
                     session.currentDocumentUri.value = uri
                     session.syncDocumentState(hasUnsavedChanges = false)
@@ -189,17 +148,20 @@ class DocumentLifecycle(
     }
 
     /**
-     * Adapts [content] back to a [ParsedDocument] and writes it to [uri],
-     * adopting the result as the current parsed state. Returns true on
+     * Writes the current rich document snapshot to [uri]. Returns true on
      * success; failures surface through `errorMessage`/events and return
      * false so callers can skip follow-up state changes (e.g. leaving edit
      * mode).
      */
-    internal suspend fun writeDocumentToUri(uri: Uri, content: List<DocumentElement>): Boolean {
+    internal suspend fun writeDocumentToUri(uri: Uri): Boolean {
         return try {
-            val exportDocument = session.exportAdapter.adapt(content, session.parsedDocument)
-            session.documentRepository.saveDocumentToUri(uri, exportDocument)
-            session.parsedDocument = exportDocument
+            val exportDocument = session.richDocumentForExport()
+            val report = StageTimer.measureSuspend(DiagnosticEvent.Stage.EXPORT) {
+                session.documentRepository.saveDocumentToUriReporting(uri, exportDocument)
+            }
+            // Tell the user when the provider forced a non-atomic replace
+            // instead of silently pretending the save was atomic (WF-A27).
+            report.warning?.let { session.emit(it) }
             reportFidelityLosses(exportDocument, uri)
             // The explicit save supersedes any pending draft snapshot.
             session.draftRepository.deleteDraft(uri.toString())
@@ -235,10 +197,8 @@ class DocumentLifecycle(
         session.scope.launch(Dispatchers.IO) {
             session._uiState.value = session._uiState.value.copy(isSaving = true, errorMessage = null)
             try {
-                val content = session.documentElements.toList()
-                if (writeDocumentToUri(uri, content)) {
-                    session.documentElements = content
-                    val savedDocument = session._currentDocument.value?.copy(content = content)
+                if (writeDocumentToUri(uri)) {
+                    val savedDocument = session._currentDocument.value?.copy(content = session.documentElements)
                     session._currentDocument.value = savedDocument
                     session._uiState.value = session._uiState.value.copy(
                         documentData = savedDocument,
@@ -264,11 +224,9 @@ class DocumentLifecycle(
         // Cancel the pending timer but keep any written draft: it is the only
         // recovery copy when the document closes with unsaved changes.
         session.currentUri?.let { session.autosaveCoordinator.cancel(it.toString()) }
-        session.editHistory.clear()
         session.currentUri = null
         session.currentDocumentUri.value = null
-        session.parsedDocument = ParsedDocument()
-        session.documentElements = emptyList()
+        session.replaceRichDocument(ParsedDocument())
         session.printPages = emptyList()
         session._currentDocument.value = null
         session._diagnostics.value = emptyList()

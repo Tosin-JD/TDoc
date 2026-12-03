@@ -12,7 +12,7 @@ import com.tosin.docprocessor.data.parser.ParserFactory
 import com.tosin.docprocessor.data.parser.text.PlainTextDocumentParser
 import com.tosin.docprocessor.data.writer.DocumentOutputFormatResolver
 import com.tosin.docprocessor.data.writer.WriterFactory
-import com.tosin.docprocessor.data.writer.common.LegacyDocumentExportAdapter
+import com.tosin.docprocessor.domain.document.AtomicWritePolicy
 import com.tosin.docprocessor.domain.document.CompatibilityLevel
 import com.tosin.docprocessor.domain.document.ParseDiagnostic
 import com.tosin.docprocessor.domain.document.ParseResult
@@ -36,7 +36,6 @@ class DocumentRepositoryImpl @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val parserFactory: ParserFactory,
     private val writerFactory: WriterFactory,
-    private val exportAdapter: LegacyDocumentExportAdapter,
     private val parseDiagnosticsReporter: ParseDiagnosticsReporter = ParseDiagnosticsReporter.Noop,
     private val crashReporter: CrashReporter = NoopCrashReporter
 ) : DocumentRepository {
@@ -45,7 +44,6 @@ class DocumentRepositoryImpl @Inject constructor(
     private val flowOps = DocumentRepositoryFlowOps(
         context = context,
         parserFactory = parserFactory,
-        exportAdapter = exportAdapter,
         parseDiagnosticsReporter = parseDiagnosticsReporter,
         support = support,
         getFileName = { uri -> getFileName(uri) }
@@ -183,6 +181,14 @@ class DocumentRepositoryImpl @Inject constructor(
 
     /** Writes the parsed document back to its SAF URI. */
     override suspend fun saveDocumentToUri(uri: Uri, document: ParsedDocument) {
+        saveDocumentToUriReporting(uri, document)
+    }
+
+    /** Writes [document] to [uri] and reports whether the replace was atomic. */
+    override suspend fun saveDocumentToUriReporting(
+        uri: Uri,
+        document: ParsedDocument
+    ): AtomicWritePolicy.Report {
         try {
             val fileName = getFileName(uri)
             val mimeType = DocumentOutputFormatResolver.resolve(fileName, context.contentResolver.getType(uri))
@@ -192,22 +198,38 @@ class DocumentRepositoryImpl @Inject constructor(
             support.writeDocument(document, mimeType, rendered)
             val bytes = rendered.toByteArray()
             val stagedUri = stageForAtomicReplace(uri, fileName, mimeType, bytes)
-            if (stagedUri == null) {
-                context.contentResolver.openOutputStream(uri, "wt")?.use { outputStream ->
-                    outputStream.write(bytes)
-                } ?: throw IllegalStateException("Could not open output stream for URI: $uri")
-            } else {
-                val renamed = flowOps.renameDocument(stagedUri, fileName)
-                try {
-                    if (!flowOps.deleteDocument(uri)) {
-                        flowOps.deleteDocument(renamed)
-                        throw IllegalStateException("Provider could not replace the original document")
+            val strategy = AtomicWritePolicy.chooseStrategy(
+                siblingStagingSupported = stagedUri != null,
+                // Non-destructive probe: opening "rw" must not truncate. The
+                // bytes were already rendered/validated in memory above.
+                hasWritableStream = runCatching {
+                    context.contentResolver.openFileDescriptor(uri, "rw")?.use { }
+                }.getOrNull() != null
+            )
+            when (strategy) {
+                AtomicWritePolicy.Strategy.SIBLING_STAGE_AND_SWAP -> {
+                    val renamed = flowOps.renameDocument(stagedUri!!, fileName)
+                    try {
+                        if (!flowOps.deleteDocument(uri)) {
+                            flowOps.deleteDocument(renamed)
+                            throw IllegalStateException("Provider could not replace the original document")
+                        }
+                    } catch (failure: Exception) {
+                        runCatching { flowOps.deleteDocument(renamed) }
+                        throw failure
                     }
-                } catch (failure: Exception) {
-                    runCatching { flowOps.deleteDocument(renamed) }
-                    throw failure
                 }
+
+                AtomicWritePolicy.Strategy.TRUNCATE_IN_PLACE -> {
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { outputStream ->
+                        outputStream.write(bytes)
+                    } ?: throw IllegalStateException("Could not open output stream for URI: $uri")
+                }
+
+                AtomicWritePolicy.Strategy.REJECT ->
+                    throw IllegalStateException("This location cannot be written to: $uri")
             }
+            return AtomicWritePolicy.Report(strategy)
         } catch (failure: Exception) {
             support.recordExportFailure(failure)
             throw failure
@@ -277,12 +299,6 @@ class DocumentRepositoryImpl @Inject constructor(
             context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
         }.getOrNull()?.takeIf { it > 0 } ?: 0L
     }
-
-    /** Emits a legacy document parsed from a local file path. */
-    override fun loadDocument(filePath: String): Flow<DocumentData> = flowOps.loadDocument(filePath)
-
-    /** Writes a legacy document to its local file path. */
-    override fun saveDocument(document: DocumentData): Flow<Unit> = flowOps.saveDocument(document)
 
     /** Parses a local file into the legacy document model. */
     override suspend fun parseDocument(filePath: String): DocumentData = flowOps.parseDocument(filePath)

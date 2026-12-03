@@ -25,11 +25,13 @@ release notes as results.
     frames during print-layout scrolling.
   - **Harness-only metrics**: per-edit latency, full vs incremental pagination
     estimates, and fixture save/re-open time (median + p95 via `System.nanoTime()`).
-  - **Not measured yet**: production `parse`, `paginate`, `layout`, and `write`
-    stages, or a true production export-to-URI round trip. Those require an
-    instrumented test inside `:app` (the `StageTimingInstrumentedTest` from
-    TODOU15) or app-side test hooks. This is the main boundary to state whenever
-    numbers are quoted.
+  - **Stage timings exist but are unmeasured**: production `parse`, `layout`,
+    and `write` stages are timed in-app by `core/perf/StageTimer` (wired into
+    `DocumentLifecycle`/`DocumentSaveAs`/`FileManipulation` and
+    `LayoutCoordinator`) and exercised on-device by
+    `app/src/androidTest/.../perf/StageTimingInstrumentedTest.kt`, which logs
+    per-stage count/median/p95 under `TDocBenchmark`. No run has been recorded
+    yet, and a true production export-to-URI round trip is still harness-only.
 
 The correctness assertions that *are* enforced:
 
@@ -165,9 +167,10 @@ code. The benchmark harness itself takes no wake locks.
 
 ## 9. Known limitations / follow-ups
 
-- Add `app/src/androidTest/.../StageTimingInstrumentedTest.kt` for production
-  `parse` / full+incremental `paginate` / layout / write stage medians and p95;
-  this requires permission to modify app test sources.
+- `StageTimingInstrumentedTest` now covers production `parse` / `layout` /
+  `write` stage samples via `core/perf/StageTimer`; it still needs a device
+  run before medians/p95 can be quoted, and incremental-vs-full paginate
+  split timing is not separately instrumented.
 - Once production timing is stable, consider a baseline profile generated from
   these traces and re-measured each release (optional phase 2).
 - `PowerProfileBenchmark.IDLE` only sleeps for a few seconds; it is a short

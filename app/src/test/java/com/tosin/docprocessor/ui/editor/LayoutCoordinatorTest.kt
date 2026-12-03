@@ -3,6 +3,7 @@ package com.tosin.docprocessor.ui.editor
 import androidx.compose.ui.text.AnnotatedString
 import com.tosin.docprocessor.domain.model.DocumentData
 import com.tosin.docprocessor.domain.model.DocumentElement
+import com.tosin.docprocessor.domain.layout.LayoutRevision
 import com.tosin.docprocessor.domain.model.layout.PageDimensions
 import com.tosin.docprocessor.domain.pagination.LayoutEngine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,11 +30,13 @@ class LayoutCoordinatorTest : EditorViewModelTestSupport() {
         override fun paginate(
             data: DocumentData,
             dimensions: PageDimensions,
-            isDarkMode: Boolean
+            isDarkMode: Boolean,
+            revision: LayoutRevision?
         ): LayoutEngine.Snapshot = LayoutEngine.Snapshot(
             pages = emptyList(),
             estimatedPageCount = 0,
-            isFinal = true
+            isFinal = true,
+            revision = revision
         )
 
         override fun update(
@@ -41,10 +44,11 @@ class LayoutCoordinatorTest : EditorViewModelTestSupport() {
             previousData: DocumentData?,
             currentData: DocumentData,
             dimensions: PageDimensions,
-            isDarkMode: Boolean
+            isDarkMode: Boolean,
+            revision: LayoutRevision?
         ): LayoutEngine.Snapshot {
             calls += Call(previousData, currentData)
-            return paginate(currentData, dimensions, isDarkMode)
+            return paginate(currentData, dimensions, isDarkMode, revision)
         }
 
         override fun estimate(data: DocumentData, dimensions: PageDimensions): Int = 0
@@ -106,4 +110,5 @@ class LayoutCoordinatorTest : EditorViewModelTestSupport() {
         )
         assertTrue(baseline[1] is DocumentElement.SectionHeader)
     }
+
 }

@@ -38,6 +38,8 @@ data class CharacterFormatState(
     val language: String? = null,
     val underlineKind: UnderlineKind? = null,
     val underlineColor: String? = null,
+    /** Uniform attached character-style id (WF-D30); null when mixed/absent. */
+    val characterStyleId: String? = null,
     val hasSelection: Boolean = false
 )
 
@@ -101,6 +103,7 @@ object CharacterFormatStatePolicy {
                 it != UnderlineKind.NONE
             },
             underlineColor = uniform { it.underlineColor },
+            characterStyleId = uniform { it.characterStyleId },
             hasSelection = from != to
         )
     }

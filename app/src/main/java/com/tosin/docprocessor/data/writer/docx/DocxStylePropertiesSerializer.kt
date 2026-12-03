@@ -81,6 +81,12 @@ internal object DocxStylePropertiesSerializer {
         if (style.keepNext == true) sb.append("<w:keepNext/>")
         if (style.keepLines == true) sb.append("<w:keepLines/>")
         if (style.pageBreakBefore == true) sb.append("<w:pageBreakBefore/>")
+        style.dropCap?.let { dc ->
+            val kind = if (dc.kind == "margin") "margin" else "drop"
+            sb.append("<w:framePr w:dropCap=\"$kind\" w:lines=\"${dc.lines.coerceIn(1, 20)}\"")
+            dc.distancePoints?.let { sb.append(""" w:distance="${(it * 20).toInt()}""") }
+            sb.append(" w:hAnchor=\"margin\" w:vAnchor=\"paragraph\" w:xAlign=\"left\" w:yAlign=\"top\"/>")
+        }
         if (style.widowControl == true) sb.append("<w:widowControl/>")
 
         return sb.toString()

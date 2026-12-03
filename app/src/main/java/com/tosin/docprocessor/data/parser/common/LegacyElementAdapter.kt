@@ -69,7 +69,9 @@ class LegacyElementAdapter {
     fun adaptBlocks(nodes: List<BlockNode>): List<DocumentElement> {
         val normalized = FieldNodePolicy.normalizeDynamicFields(nodes)
         context.noteDisplayNumbers = LegacyNoteNumbering.assign(normalized)
-        return blocks.project(normalized)
+        // Story-scoped id root keeps path-fallback stable ids distinct from
+        // body blocks when callers project header/footer stories separately.
+        return blocks.project(normalized, idRoot = "story")
     }
 
     /**

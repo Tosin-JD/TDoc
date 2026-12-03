@@ -168,14 +168,6 @@ fun CanvasPageView(
                         } else {
                             stateSelectionRects
                         }
-                        // TODO2 Phase 4: the flattened SelectionState drives the
-                        // caret in the same canvas pass as highlights/content.
-                        val cursorElement = if (isEditable && selectionState.cursorPosition != null) {
-                            pageModel.elements.firstOrNull {
-                                it.elementId == selectionState.anchorElementId ||
-                                        it.logicalElementId == selectionState.anchorElementId
-                            }
-                        } else null
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             withTransform({
                                 scale(scaleX = displayScale, scaleY = displayScale, pivot = Offset.Zero)
@@ -215,25 +207,6 @@ fun CanvasPageView(
                                     }
                                 }
                                 drawSelectionHighlight(selectionRects, selectionHighlightColor)
-                                if (cursorElement != null) {
-                                    val measured = cursorElement.layout
-                                    val offset =
-                                        selectionState.cursorPosition!!.coerceIn(0, measured?.text?.length ?: 0)
-                                    if (measured != null && measured.lineCount > 0) {
-                                        val line = measured.getLineForOffset(offset)
-                                        drawTextCursor(
-                                            x = unitConverter.ptToPx(cursorElement.bounds.left) + measured.getLineLeft(
-                                                line
-                                            ),
-                                            y = unitConverter.ptToPx(cursorElement.bounds.top) + measured.getLineTop(
-                                                line
-                                            ),
-                                            height = (measured.getLineBottom(line) - measured.getLineTop(line))
-                                                .toFloat().coerceAtLeast(1f),
-                                            color = selectionHighlightColor
-                                        )
-                                    }
-                                }
                                 if (showObjectHandles) {
                                     drawObjectHandles(pageModel.elements, unitConverter)
                                 }
@@ -256,93 +229,6 @@ fun CanvasPageView(
 
                         PageInsertPreview(shapeDrag.start, shapeDrag.end)
 
-                        if (isEditable && activeEditingElementId != null) {
-                            val activeElement = pageModel.elements.find {
-                                it.elementId == activeEditingElementId || it.logicalElementId == activeEditingElementId
-                            }
-                            if (activeElement != null) {
-                                val logicalElement = viewModel.documentElements.firstOrNull {
-                                    it.id == activeElement.logicalElementId
-                                }
-                                val logicalTextLength = when (logicalElement) {
-                                    is DocumentElement.Paragraph -> TextSpanPolicy.length(logicalElement.spans)
-                                    is DocumentElement.SectionHeader -> logicalElement.text.length
-                                    else -> 0
-                                }
-                                val pendingCaret = if (
-                                    pendingFocusElementId == activeElement.elementId ||
-                                    pendingFocusElementId == activeElement.logicalElementId
-                                ) pendingFocusOffset else null
-                                val selectAllRequested =
-                                    pendingSelectAllElementId == activeElement.elementId ||
-                                            pendingSelectAllElementId == activeElement.logicalElementId
-                                PageActiveEditorHost(
-                                    activeElement = activeElement,
-                                    logicalTextLength = logicalTextLength,
-                                    pageScale = displayScale,
-                                    unitConverter = unitConverter,
-                                    tokens = tokens,
-                                    isDarkMode = isDarkMode,
-                                    caretOffset = pendingCaret,
-                                    selectAllRequested = selectAllRequested,
-                                    activeSelection = activeSelection,
-                                    onCommitParagraph = { fieldValue ->
-                                        // Split list paragraphs materialize the
-                                        // label into fragment span offsets;
-                                        // convert charStart/charEnd back to
-                                        // master-span coordinates.
-                                        val fragmentParagraph =
-                                            activeElement.element as? DocumentElement.Paragraph
-                                        val labelOffset = if (
-                                            fragmentParagraph != null &&
-                                            fragmentParagraph.listLabel == null &&
-                                            logicalElement is DocumentElement.Paragraph &&
-                                            logicalElement.listLabel != null
-                                        ) {
-                                            "${logicalElement.listLabel} ".length
-                                        } else {
-                                            0
-                                        }
-                                        viewModel.updateParagraphFragment(
-                                            logicalId = activeElement.logicalElementId,
-                                            fragmentIndex = activeElement.fragmentIndex,
-                                            isFragment = activeElement.isFragment,
-                                            charStart = activeElement.charStart,
-                                            charEnd = activeElement.charEnd,
-                                            updatedFragmentContent = fieldValue.annotatedString,
-                                            caretOffset = fieldValue.selection.end,
-                                            isComposing = fieldValue.composition != null,
-                                            labelOffset = labelOffset
-                                        )
-                                    },
-                                    onCommitHeader = { value ->
-                                        // The heading field carries the full
-                                        // text (hidden runs included), so the
-                                        // commit maps against all spans.
-                                        viewModel.updateSectionHeaderById(
-                                            activeElement.elementId,
-                                            value.annotatedString,
-                                            caretOffset = value.selection.end,
-                                            isComposing = value.composition != null,
-                                            showHiddenText = true
-                                        )
-                                    },
-                                    onSelectionChange = viewModel::setActiveSelection,
-                                    onEnterKey = { caret ->
-                                        viewModel.splitBlockAtCaret(activeElement.logicalElementId, caret)
-                                    },
-                                    onBoundaryDelete = { backward ->
-                                        if (backward) {
-                                            viewModel.mergeBlockBackward(activeElement.logicalElementId)
-                                        } else {
-                                            viewModel.mergeBlockForward(activeElement.logicalElementId)
-                                        }
-                                    },
-                                    onSelectAllConsumed = viewModel::consumeSelectAllRequest,
-                                    onPendingFocusConsumed = viewModel::consumePendingFocus
-                                )
-                            }
-                        }
 
                         PageReadOnlyAffordance(
                             modifier = Modifier.align(Alignment.TopCenter),

@@ -5,6 +5,8 @@ import com.tosin.docprocessor.data.parser.internal.models.ParagraphAlignment
 import com.tosin.docprocessor.data.parser.internal.models.ParagraphIndentation
 import com.tosin.docprocessor.data.parser.internal.models.ParagraphSpacing
 import com.tosin.docprocessor.data.parser.internal.models.ParagraphStyle
+import com.tosin.docprocessor.domain.document.model.style.DropCap
+import com.tosin.docprocessor.domain.document.model.Units
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 
@@ -44,7 +46,8 @@ internal class DocxStyleParser {
                     ),
                     outlineLevel = headingLevel?.minus(1),
                     isHeading = headingLevel != null,
-                    headingLevel = headingLevel
+                    headingLevel = headingLevel,
+                    dropCap = parseDropCap(paragraphProperties?.firstChild("framePr"))
                 )
             }
             .toMap()
@@ -92,7 +95,23 @@ internal class DocxStyleParser {
                     ?: baseStyle.spacing.lineRule
             ),
             headingLevel = directHeadingLevel ?: baseStyle.headingLevel,
-            isHeading = directHeadingLevel != null || baseStyle.isHeading
+            isHeading = directHeadingLevel != null || baseStyle.isHeading,
+            dropCap = parseDropCap(properties?.firstChild("framePr")) ?: baseStyle.dropCap
+        )
+    }
+
+    private fun parseDropCap(framePr: Element?): DropCap? {
+        if (framePr == null) return null
+        val kind = framePr.attribute("dropCap")?.lowercase() ?: return null
+        if (kind != "drop" && kind != "margin") return null
+        val lines = framePr.attribute("lines")?.toIntOrNull()?.coerceIn(1, 20) ?: 3
+        val distancePoints = Units.twipsToPoints(
+            framePr.attribute("distance")?.toIntOrNull()?.takeIf { it >= 0 }
+        )
+        return DropCap(
+            lines = lines,
+            distancePoints = distancePoints,
+            kind = kind
         )
     }
 

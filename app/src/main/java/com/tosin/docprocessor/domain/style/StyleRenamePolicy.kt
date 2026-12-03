@@ -21,7 +21,7 @@ object StyleRenamePolicy {
 
         // 1. Rebuild catalogue
         val newMap = catalogue.paragraphStyles.toMutableMap()
-        newMap.remove(oldStyleId)
+        StyleDeletionPolicy.paragraphAliases(catalogue, oldStyleId).forEach(newMap::remove)
         newMap[newStyleId] = updatedStyle
 
         // Repoint child styles' basedOn & next
@@ -65,7 +65,7 @@ object StyleRenamePolicy {
         val updatedStyle = existing.copy(characterStyleId = newStyleId, characterStyleName = trimmed)
 
         val newMap = catalogue.textStyles.toMutableMap()
-        newMap.remove(oldStyleId)
+        StyleDeletionPolicy.characterAliases(catalogue, oldStyleId).forEach(newMap::remove)
         newMap[newStyleId] = updatedStyle
 
         newMap.forEach { (id, style) ->

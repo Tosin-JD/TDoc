@@ -3,11 +3,14 @@ package com.tosin.docprocessor.ui.editor.layouts.print
 import android.graphics.RectF
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tosin.docprocessor.data.parser.internal.models.ParagraphIndentation
 import com.tosin.docprocessor.data.parser.internal.models.ParagraphStyle
 import com.tosin.docprocessor.data.parser.internal.models.TextSpan
+import com.tosin.docprocessor.domain.editor.DocumentSelection
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.model.layout.ElementIndentation
 import com.tosin.docprocessor.domain.model.layout.PositionedElement
@@ -60,6 +63,38 @@ class PrintLayoutWysiwygTest {
         assertTrue(fragmentElement.isFragment)
         assertEquals(40, fragmentElement.charStart)
         assertEquals(80, fragmentElement.charEnd)
+    }
+
+    @Test
+    fun `print fragment selection excludes list label and round trips logical offsets`() {
+        val labelOffset = "7. ".length
+        val fragmentCharStart = 43
+        val logicalOffsetBase = fragmentCharStart - labelOffset
+        val fieldValue = TextFieldValue(
+            text = "continued paragraph",
+            selection = TextRange(0)
+        )
+        val documentSelection = DocumentSelection.Range(
+            elementId = "master-paragraph",
+            start = logicalOffsetBase + 4,
+            end = logicalOffsetBase + 12
+        )
+
+        val fragmentValue = fieldSelectionFor(
+            selection = documentSelection,
+            elementId = "master-paragraph",
+            current = fieldValue,
+            offsetBase = logicalOffsetBase
+        )!!
+        val reported = reportDocumentSelection(
+            elementId = "master-paragraph",
+            value = fragmentValue,
+            kind = DocumentSelection.Kind.PARAGRAPH_TEXT,
+            offsetBase = logicalOffsetBase
+        )
+
+        assertEquals(TextRange(4, 12), fragmentValue.selection)
+        assertEquals(documentSelection, reported)
     }
 
     @Test

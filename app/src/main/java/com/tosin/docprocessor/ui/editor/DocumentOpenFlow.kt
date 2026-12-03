@@ -77,9 +77,7 @@ class DocumentOpenFlow(
             .firstOrNull { it.severity == ParseDiagnostic.Severity.ERROR }
         session.imageLoader?.clearNow()
         withContext(Dispatchers.Main) {
-            session.editHistory.clear()
-            session.documentElements = elements
-            session.parsedDocument = result.document
+            session.replaceRichDocument(session.richDocumentForParseResult(result))
             session._currentDocument.value = document
             session._diagnostics.value = result.diagnostics
             session.syncDocumentState(document, hasUnsavedChanges = true)
@@ -164,9 +162,7 @@ class DocumentOpenFlow(
         setPrintScalePercent(session.homePreferences.printScalePercent(uri.toString()))
         session.imageLoader?.clearNow()
         withContext(Dispatchers.Main) {
-            session.editHistory.clear()
-            session.documentElements = elements
-            session.parsedDocument = result.document
+            session.replaceRichDocument(session.richDocumentForParseResult(result))
             session._currentDocument.value = document
             session._diagnostics.value = result.diagnostics
             session.syncDocumentState(document, hasUnsavedChanges = false)

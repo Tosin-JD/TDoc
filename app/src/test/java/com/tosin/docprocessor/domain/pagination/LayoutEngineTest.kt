@@ -75,10 +75,7 @@ class LayoutEngineTest {
 
         assertEquals(2, snapshot.pages.size)
         assertEquals(true, snapshot.isFinal)
-        assertEquals(
-            "${snapshot.pages.first().elements.firstOrNull()?.elementId ?: ""}_0",
-            snapshot.pages.first().stableKey
-        )
+        assertEquals("page:0", snapshot.pages.first().stableKey)
     }
 
     @Test
@@ -113,7 +110,7 @@ class LayoutEngineTest {
     }
 
     @Test
-    fun `structural change falls back to full pagination`() {
+    fun `structural change uses incremental engine when geometry is safe`() {
         val full = FakePaginator()
         val incremental = FakeIncremental(full)
         val engine = DefaultLayoutEngine(full, incremental)
@@ -123,8 +120,30 @@ class LayoutEngineTest {
 
         engine.update(snapshot, before, after, PageDimensions.Default)
 
+        assertEquals(1, incremental.calls)
+        assertEquals(1, incremental.lastChangedIndex)
+        assertEquals(1, engine.stats().incrementalRuns)
+    }
+
+    @Test
+    fun `structural change falls back to full pagination for multi-section documents`() {
+        val full = FakePaginator()
+        val incremental = FakeIncremental(full)
+        val engine = DefaultLayoutEngine(full, incremental)
+        fun section(id: String) = DocumentElement.Section(
+            id = id,
+            properties = com.tosin.docprocessor.data.parser.internal.models
+                .SectionProperties(sectionIndex = 0, source = "test")
+        )
+
+        val before = data(section("s1"), section("s2"), paragraph("a", "A"))
+        val after = data(section("s1"), section("s2"), paragraph("a", "A"), paragraph("b", "B"))
+        val snapshot = engine.paginate(before, PageDimensions.Default)
+
+        engine.update(snapshot, before, after, PageDimensions.Default)
+
         assertEquals(0, incremental.calls)
-        assertEquals(2, full.calls)
+        assertEquals(2, engine.stats().fullRuns)
     }
 
     @Test

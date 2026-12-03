@@ -36,14 +36,36 @@ class PaginationChangeDetectorTest {
     }
 
     @Test
-    fun `insert or delete forces full invalidation`() {
+    fun `insert reports tail change at the divergence index`() {
         val before = DocumentData(content = listOf(paragraph("a", "A")))
         val after = DocumentData(content = listOf(paragraph("a", "A"), paragraph("b", "B")))
 
-        assertEquals(
-            PaginationChangeKind.FULL_INVALIDATE,
-            PaginationChangeDetector.detect(before, after).kind
-        )
+        val change = PaginationChangeDetector.detect(before, after)
+
+        assertEquals(PaginationChangeKind.TAIL_CHANGE, change.kind)
+        assertEquals(1, change.changedIndex)
+    }
+
+    @Test
+    fun `delete reports tail change at the divergence index`() {
+        val before = DocumentData(content = listOf(paragraph("a", "A"), paragraph("b", "B")))
+        val after = DocumentData(content = listOf(paragraph("a", "A")))
+
+        val change = PaginationChangeDetector.detect(before, after)
+
+        assertEquals(PaginationChangeKind.TAIL_CHANGE, change.kind)
+        assertEquals(1, change.changedIndex)
+    }
+
+    @Test
+    fun `prepend reports tail change at index zero`() {
+        val before = DocumentData(content = listOf(paragraph("a", "A")))
+        val after = DocumentData(content = listOf(paragraph("x", "X"), paragraph("a", "A")))
+
+        val change = PaginationChangeDetector.detect(before, after)
+
+        assertEquals(PaginationChangeKind.TAIL_CHANGE, change.kind)
+        assertEquals(0, change.changedIndex)
     }
 
     @Test

@@ -87,7 +87,7 @@ fun EditorScreen(
     val selectionDragController = remember(viewModel) {
         SelectionDragController(
             onSelection = viewModel::setActiveSelection,
-            elements = { viewModel.documentElements },
+            catalog = { viewModel.selectionCatalog() },
             onFocusCaret = { elementId, offset, kind ->
                 viewModel.focusCaretAt(elementId, offset, kind)
             }
@@ -97,6 +97,18 @@ fun EditorScreen(
     val context = LocalContext.current
     val fileLaunchers = rememberEditorFileLaunchers(context, viewModel, state)
     val onSaveRequested: () -> Unit = { fileLaunchers.onSaveRequested(openUri != null) }
+
+    // P5-T11: feed the live rich layout fragments to the selection registry so
+    // offscreen/cross-page ranges keep their geometry when their surfaces are
+    // not composed (e.g. after repagination or a page remount).
+    val layoutFragments by viewModel.layoutFragments.collectAsState()
+    DisposableEffect(selectionDragController, layoutFragments) {
+        val snapshot = layoutFragments
+        selectionDragController.registry.setLayoutFragmentsProvider {
+            snapshot?.fragments.orEmpty().map { it.toLayoutFragment() }
+        }
+        onDispose { selectionDragController.registry.setLayoutFragmentsProvider { emptyList() } }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { message ->

@@ -13,6 +13,21 @@ object StyleDeletionPolicy {
 
     fun isDeletable(styleId: String): Boolean = !PROTECTED_BUILT_IN_STYLES.contains(styleId)
 
+    /**
+     * Aliased keys for [styleId]. RTF catalogues register each style under both
+     * its numeric id and its name, so removing a single key would leave the
+     * style visible through its alias.
+     */
+    fun paragraphAliases(catalogue: StyleCatalogue, styleId: String): Set<String> =
+        catalogue.paragraphStyles.filterKeys { key ->
+            key == styleId || catalogue.paragraphStyles[key]?.styleId == styleId
+        }.keys
+
+    fun characterAliases(catalogue: StyleCatalogue, styleId: String): Set<String> =
+        catalogue.textStyles.filterKeys { key ->
+            key == styleId || catalogue.textStyles[key]?.characterStyleId == styleId
+        }.keys
+
     fun deleteParagraphStyle(
         catalogue: StyleCatalogue,
         elements: List<DocumentElement>,
@@ -21,11 +36,12 @@ object StyleDeletionPolicy {
         if (!isDeletable(styleId)) return catalogue to elements
 
         val deletedStyle = catalogue.paragraphStyles[styleId] ?: return catalogue to elements
+        val aliases = paragraphAliases(catalogue, styleId)
         val fallbackStyleId = deletedStyle.basedOn ?: "Normal"
         val fallbackStyle = catalogue.paragraphStyles[fallbackStyleId] ?: catalogue.defaultParagraphStyle
 
         // 1. Remove from catalogue and repoint child styles
-        val newParagraphStyles = (catalogue.paragraphStyles - styleId).mapValues { (_, style) ->
+        val newParagraphStyles = (catalogue.paragraphStyles - aliases).mapValues { (_, style) ->
             var updated = style
             if (updated.basedOn == styleId) updated = updated.copy(basedOn = fallbackStyleId)
             if (updated.next == styleId) updated = updated.copy(next = fallbackStyleId)
@@ -59,9 +75,10 @@ object StyleDeletionPolicy {
         if (!isDeletable(styleId)) return catalogue to elements
 
         val deletedStyle = catalogue.textStyles[styleId] ?: return catalogue to elements
+        val aliases = characterAliases(catalogue, styleId)
         val fallbackStyleId = deletedStyle.basedOn
 
-        val newTextStyles = (catalogue.textStyles - styleId).mapValues { (_, style) ->
+        val newTextStyles = (catalogue.textStyles - aliases).mapValues { (_, style) ->
             if (style.basedOn == styleId) style.copy(basedOn = fallbackStyleId) else style
         }
         val updatedCatalogue = catalogue.copy(textStyles = newTextStyles)

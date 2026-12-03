@@ -1,6 +1,15 @@
 package com.tosin.docprocessor.ui.editor
 
 import androidx.compose.ui.text.AnnotatedString
+import com.tosin.docprocessor.data.parser.internal.models.TextSpan
+import com.tosin.docprocessor.domain.document.BlockTreeMapper
+import com.tosin.docprocessor.domain.document.model.BlockNode
+import com.tosin.docprocessor.domain.document.model.InlineNode
+import com.tosin.docprocessor.domain.document.model.ListMarker
+import com.tosin.docprocessor.domain.document.model.ParsedDocument
+import com.tosin.docprocessor.domain.document.model.SourceFormat
+import com.tosin.docprocessor.domain.document.model.style.ListKind
+import com.tosin.docprocessor.domain.document.model.style.ListStyle
 import com.tosin.docprocessor.domain.editor.DocumentBreakPolicy
 import com.tosin.docprocessor.domain.editor.DocumentSelection
 import com.tosin.docprocessor.domain.model.DocumentElement
@@ -11,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotSame
 import org.junit.Test
 
 /** Paragraph/section mutations, fragment edits and block break/merge commands. */
@@ -230,5 +240,82 @@ class EditorViewModelEditingTest : EditorViewModelTestSupport() {
         assertNull(viewModel.uiState.value.activeSelection)
         assertNull(viewModel.uiState.value.pendingFocusElementId)
         Unit
+    }
+
+    @Test
+    fun `projected in-place edit preserves untouched rich blocks`() = runBlocking {
+        val viewModel = createViewModel()
+        openDocument(viewModel)
+        val session = viewModel.session
+        // A rich list block projects to flat list-labelled paragraph elements;
+        // a whole-list adapt would flatten the ListBlock back into marker
+        // paragraphs on the next commit.
+        session.replaceRichDocument(
+            ParsedDocument(
+                sourceFormat = SourceFormat.DOCX,
+                blocks = listOf(
+                    BlockNode.ListBlock(
+                        kind = ListKind.UNORDERED,
+                        style = ListStyle(),
+                        items = listOf(
+                            BlockNode.ListItem(
+                                blocks = listOf(
+                                    BlockNode.Paragraph(
+                                        inlines = listOf(InlineNode.Text("item"))
+                                    )
+                                ),
+                                marker = ListMarker(
+                                    text = "•", level = 0, ordered = false
+                                )
+                            )
+                        )
+                    ),
+                    BlockNode.Paragraph(inlines = listOf(InlineNode.Text("tail")))
+                )
+            )
+        )
+        val before = session.richDocumentStore.document
+        assertTrue(before.blocks[0] is BlockNode.ListBlock)
+
+        // In-place text edit on the trailing paragraph through the migration
+        // gateway; the diff path must install only that block's conversion.
+        val elements = session.documentElements
+        val tailIndex = elements.indexOfLast {
+            it is DocumentElement.Paragraph
+        }
+        val tail = elements[tailIndex] as DocumentElement.Paragraph
+        val modified = elements.mapIndexed { index, element ->
+            if (index == tailIndex) {
+                tail.copy(spans = tail.spans + TextSpan("!"))
+            } else element
+        }
+        assertTrue(session.commitProjectedTransform("edit tail", modified))
+
+        val after = session.richDocumentStore.document
+        assertEquals(2, after.blocks.size)
+        assertTrue(after.blocks[0] is BlockNode.ListBlock)
+        assertNotSame(before.blocks[1], after.blocks[1])
+        assertEquals(
+            "tail!",
+            BlockTreeMapper.inlineText(
+                (after.blocks[1] as BlockNode.Paragraph).inlines
+            )
+        )
+    }
+
+    @Test
+    fun `projected structural edit still uses whole-list adapt`() = runBlocking {
+        val viewModel = createViewModel()
+        openDocument(viewModel)
+        val session = viewModel.session
+        val elements = session.documentElements
+        val modified = elements + DocumentElement.Paragraph(
+            spans = listOf(TextSpan("appended"))
+        )
+        assertTrue(session.commitProjectedTransform("append", modified))
+        assertEquals(
+            "appended",
+            paragraphText(session.documentElements.last())
+        )
     }
 }

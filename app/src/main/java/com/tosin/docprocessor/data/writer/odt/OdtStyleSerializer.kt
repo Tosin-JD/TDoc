@@ -131,6 +131,10 @@ internal class OdtStyleSerializer(
         style.masterPageName?.let { append(""" style:master-page-name="${support.attr(it)}"""") }
         paragraphBorders(style)?.let { append(it) }
         style.shading?.fill?.let { append(""" fo:background-color="${support.attr(it)}"""") }
+        style.dropCap?.let { dc ->
+            append(""" style:drop-cap="true"""")
+            dc.lengthPoints?.let { append(""" style:drop-cap-length="${support.decimal(it)}pt"""") }
+        }
         style.tabs.take(3).forEachIndexed { index, tab ->
             val suffix = if (index == 0) "" else "_${index + 1}"
             append(""" style:tab-stop-position$suffix="${support.decimal(tab.positionPoints)}pt""")

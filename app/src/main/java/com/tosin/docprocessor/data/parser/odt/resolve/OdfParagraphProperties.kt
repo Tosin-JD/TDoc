@@ -6,6 +6,7 @@ import com.tosin.docprocessor.data.parser.common.elementsNs
 import com.tosin.docprocessor.data.parser.common.firstNs
 import com.tosin.docprocessor.domain.document.model.Units
 import com.tosin.docprocessor.domain.document.model.style.Border
+import com.tosin.docprocessor.domain.document.model.style.DropCap
 import com.tosin.docprocessor.domain.document.model.style.ParagraphStyle
 import com.tosin.docprocessor.domain.document.model.style.Shading
 import com.tosin.docprocessor.domain.document.model.style.TabStop
@@ -60,7 +61,26 @@ object OdfParagraphProperties {
                 val direction = props.attrNs(Ns.FO, "direction")
                     ?: props.attrNs(Ns.STYLE, "writing-mode")
                 if (direction == null) runStyle else runStyle.copy(direction = direction)
-            }.takeIf { it != TextStyle() }
+            }.takeIf { it != TextStyle() },
+            dropCap = parseDropCap(props, OdfTextProperties.parse(styleElement).fontSizePoints)
+        )
+    }
+
+    private fun parseDropCap(props: Element, fontSizePoints: Double?): DropCap? {
+        if (boolean(props.attrNs(Ns.STYLE, "drop-cap")) != true) return null
+        val rawLength = props.attrNs(Ns.STYLE, "drop-cap-length")?.trim()
+        val lengthPoints = when {
+            rawLength == null -> null
+            rawLength.endsWith("ch", ignoreCase = true) -> {
+                // `ch` is font-relative; approximate against the style's font size at parse time.
+                val count = rawLength.dropLast(2).trim().toDoubleOrNull()
+                count?.let { it * (fontSizePoints ?: 11.0) }
+            }
+            else -> Units.parseOdfLength(rawLength)
+        }
+        return DropCap(
+            lines = 3,
+            lengthPoints = lengthPoints
         )
     }
 

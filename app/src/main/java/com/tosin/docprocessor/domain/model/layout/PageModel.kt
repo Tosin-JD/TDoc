@@ -16,7 +16,9 @@ data class PageModel(
     val lineNumbers: List<LineNumberMark> = emptyList(),
     val state: PageState = PageState.CLEAN,
     val stableKey: String = "",
-    val documentFingerprint: Long = 0L
+    val documentFingerprint: Long = 0L,
+    /** Stable rich page identity derived from layout positions (P4-T12). */
+    val layoutPageId: LayoutPageId? = null
 ) {
     /** Explicit render-pass view of the page body (TODO2 Phase 2/3). */
     val renderableElements: List<RenderableElement> get() = elements

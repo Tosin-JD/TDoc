@@ -46,7 +46,7 @@ class ContentReferenceCommands(
                 else -> Unit
             }
         }
-        session.exportAdapter.adapt(session.documentElements, session.parsedDocument).blocks.forEach(::visitBlock)
+        session.richDocumentForExport().blocks.forEach(::visitBlock)
         return out
     }
 
@@ -96,7 +96,7 @@ class ContentReferenceCommands(
 
     fun crossReferenceTargets(): List<CrossReferencePolicy.Target> =
         CrossReferencePolicy.targetsOf(
-            session.exportAdapter.adapt(session.documentElements, session.parsedDocument).blocks
+            session.richDocumentForExport().blocks
         )
 
     /** Inserts a cross-reference at the active paragraph (WF-L12). */
@@ -130,7 +130,7 @@ class ContentReferenceCommands(
     }
 
     fun noteDescriptors(kind: NoteKind): List<NoteDescriptor> =
-        session.exportAdapter.adapt(session.documentElements, session.parsedDocument).notes
+        session.richDocumentForExport().notes
             .mapNotNull { (id, body) ->
                 if (body is BlockNode.NoteBody && body.kind == kind) {
                     NoteDescriptor(id, kind, BlockTreeMapper.plainBlocksText(body.blocks))

@@ -79,7 +79,7 @@ class SelectionCommands(
                         }
                     }
                 focusCaretAt(result.caretElementId, result.caretOffset, kind)
-                session.applyMutation(result.elements, "delete selection", refreshOutline = true)
+                session.commitProjectedTransform("delete selection", result.elements, refreshOutline = true)
             }
 
             SelectionDeletePolicy.DeleteResult.EmptySelection,

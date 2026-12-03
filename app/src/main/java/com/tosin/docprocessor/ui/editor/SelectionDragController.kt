@@ -6,14 +6,12 @@ import androidx.compose.ui.geometry.Rect
 import com.tosin.docprocessor.domain.editor.CaretDirection
 import com.tosin.docprocessor.domain.editor.CrossSelectionPolicy
 import com.tosin.docprocessor.domain.editor.DocumentSelection
-import com.tosin.docprocessor.domain.editor.SelectionGranularityPolicy
+import com.tosin.docprocessor.domain.editor.SelectionCatalog
 import com.tosin.docprocessor.domain.editor.TextFlowSelectionPolicy
 import com.tosin.docprocessor.domain.editor.TextHit
-import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.ui.editor.selection.SelectionSurfaceRegistry
 import com.tosin.docprocessor.ui.editor.selection.toSelectionPoint
 import com.tosin.docprocessor.ui.editor.selection.toSelectionRect
-import kotlin.math.roundToInt
 
 /** Composition local carrying the active [SelectionDragController]. */
 val LocalSelectionDragController = staticCompositionLocalOf<SelectionDragController?> { null }
@@ -22,13 +20,16 @@ val LocalSelectionDragController = staticCompositionLocalOf<SelectionDragControl
  * Coordinates a caret/selection gesture that leaves its originating field.
  *
  * Measured surfaces live in [registry]; the controller owns only transient
- * gesture state and emits document selection/focus intents. Legacy bounds
- * registrations remain for call sites that have not reported a Compose
- * `TextLayoutResult` yet, but are keyed by unique [register.surfaceKey].
+ * gesture state and emits document selection/focus intents. Surface kinds,
+ * ordering, text and lengths come from [catalog] — a pure-Kotlin projection
+ * of the compatibility element list — so the gesture path never reads
+ * `DocumentElement`s directly. Legacy bounds registrations remain for call
+ * sites that have not reported a Compose `TextLayoutResult` yet, but are keyed
+ * by unique [register.surfaceKey].
  */
 class SelectionDragController(
     private val onSelection: (DocumentSelection) -> Unit,
-    private val elements: () -> List<DocumentElement>,
+    private val catalog: () -> SelectionCatalog,
     val registry: SelectionSurfaceRegistry = SelectionSurfaceRegistry(),
     private val onFocusCaret: (String, Int, DocumentSelection.Kind) -> Unit = { _, _, _ -> },
     private val onGestureEnd: () -> Unit = {}
@@ -66,12 +67,14 @@ class SelectionDragController(
         kind: DocumentSelection.Kind? = null
     ) {
         entries[surfaceKey] = Entry(bounds, surfaceKey, elementId, startOffset, endOffset)
-        val element = elements().firstOrNull { it.id == elementId } ?: return
+        val cat = catalog()
+        val elementIndex = cat.indexOf(elementId)
+        if (elementIndex < 0) return
         registry.registerBounds(
             surfaceKey = surfaceKey,
             elementId = elementId,
-            elementIndex = elements().indexOfFirst { it.id == elementId },
-            kind = kind ?: SelectionGranularityPolicy.kindOf(element),
+            elementIndex = elementIndex,
+            kind = kind ?: cat.kindOf(elementId),
             bounds = bounds.toSelectionRect(),
             fieldLength = (endOffset - startOffset).coerceAtLeast(0),
             contentStart = startOffset,
@@ -87,13 +90,12 @@ class SelectionDragController(
 
     /** Document order index of [elementId], used by print fragments. */
     fun elementIndex(elementId: String): Int =
-        elements().indexOfFirst { it.id == elementId }.coerceAtLeast(0)
+        catalog().indexOf(elementId).coerceAtLeast(0)
 
     /** Starts a word-selection drag at [position] (root coordinates). */
     fun beginWordSelection(position: Offset): Boolean {
         val hit = registry.hitTest(position.toSelectionPoint()) ?: return false
-        val word = SelectionGranularityPolicy.word(
-            elements = elements(),
+        val word = catalog().word(
             elementId = hit.surface.elementId,
             offset = hit.contentOffset
         ) ?: return false
@@ -123,11 +125,12 @@ class SelectionDragController(
     ) {
         if (active == null) active = ActiveDrag(anchor, anchorSurfaceKey)
         val hit = registry.hitTest(position.toSelectionPoint()) ?: targetAt(position) ?: return
-        val selection = CrossSelectionPolicy.selectionBetween(
-            elements = elements(),
+        val cat = catalog()
+        val selection = CrossSelectionPolicy.selectionBetweenBlocks(
+            blocks = cat.textBlocks(),
             anchor = active!!.anchor,
             focus = CrossSelectionPolicy.Anchor(hit.surface.elementId, hit.contentOffset)
-        )?.let { CrossSelectionPolicy.normalize(it, elements()) } ?: return
+        )?.let { CrossSelectionPolicy.normalize(it, cat.orderMap()) } ?: return
         lastHit = hit
         lastSelection = selection
         onSelection(selection)

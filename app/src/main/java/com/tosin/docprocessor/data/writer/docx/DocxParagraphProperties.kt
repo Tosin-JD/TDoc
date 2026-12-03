@@ -28,6 +28,12 @@ internal class DocxParagraphProperties(
         if (style.keepNext == true) append("<w:keepNext/>")
         if (style.keepLines == true) append("<w:keepLines/>")
         if (style.pageBreakBefore == true) append("<w:pageBreakBefore/>")
+        style.dropCap?.let { dc ->
+            val kind = if (dc.kind == "margin") "margin" else "drop"
+            append("<w:framePr w:dropCap=\"$kind\" w:lines=\"${dc.lines.coerceIn(1, 20)}\"")
+            dc.distancePoints?.let { append(" w:distance=\"${DocxXmlSupport.twips(it)}\"") }
+            append(" w:hAnchor=\"margin\" w:vAnchor=\"paragraph\" w:xAlign=\"left\" w:yAlign=\"top\"/>")
+        }
         style.widowControl?.let { append("<w:widowControl w:val=\"${if (it) "1" else "0"}\"/>") }
         numbering?.let { (numId, ilvl) ->
             append("<w:numPr><w:ilvl w:val=\"$ilvl\"/><w:numId w:val=\"${DocxXmlSupport.attr(numId)}\"/></w:numPr>")

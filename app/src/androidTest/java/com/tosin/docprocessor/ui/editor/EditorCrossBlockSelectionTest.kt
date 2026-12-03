@@ -82,6 +82,39 @@ class EditorCrossBlockSelectionTest : EditorScreenTestSupport() {
     }
 
     @Test
+    fun focusingAndSelectingParagraphKeepsItsBoundsAndTextVisible() {
+        val viewModel = setContent()
+        enterEditMode(viewModel)
+        val paragraph = viewModel.documentElements[0]
+        val node = composeTestRule.onNodeWithTag("mobile-paragraph-${paragraph.id}")
+        val before = node.getBoundsInRoot()
+
+        node.performTouchInput { click(center) }
+        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.activeEditingElementId == paragraph.id
+        }
+        composeTestRule.onNodeWithText("Hello").assertIsDisplayed()
+        val focused = node.getBoundsInRoot()
+
+        assertEquals((before.right - before.left).value, (focused.right - focused.left).value, 0.5f)
+        assertEquals((before.bottom - before.top).value, (focused.bottom - focused.top).value, 0.5f)
+
+        composeTestRule.runOnIdle {
+            viewModel.setActiveSelection(
+                DocumentSelection.Range(paragraph.id, 1, 4)
+            )
+        }
+        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.activeSelection ==
+                    DocumentSelection.Range(paragraph.id, 1, 4)
+        }
+        val selected = node.getBoundsInRoot()
+        assertEquals((before.right - before.left).value, (selected.right - selected.left).value, 0.5f)
+        assertEquals((before.bottom - before.top).value, (selected.bottom - selected.top).value, 0.5f)
+        composeTestRule.onNodeWithText("Hello").assertIsDisplayed()
+    }
+
+    @Test
     fun selectionHandlesUseLargeAccessibleTargetsAcrossBlocks() {
         val viewModel = setContent()
         enterEditMode(viewModel)

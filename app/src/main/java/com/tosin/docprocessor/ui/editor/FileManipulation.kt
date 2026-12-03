@@ -1,8 +1,10 @@
 package com.tosin.docprocessor.ui.editor
 
 import android.net.Uri
+import com.tosin.docprocessor.core.perf.StageTimer
 import com.tosin.docprocessor.data.local.entities.RecentFile
 import com.tosin.docprocessor.data.local.HomePreferences
+import com.tosin.docprocessor.domain.diagnostics.DiagnosticEvent
 import com.tosin.docprocessor.domain.document.DocumentDiffPolicy
 import com.tosin.docprocessor.domain.document.ExportDocumentPolicy
 import com.tosin.docprocessor.domain.document.MoveDocumentPolicy
@@ -36,7 +38,9 @@ class FileManipulation(
     fun compareWithDocument(uri: Uri) {
         session.scope.launch(Dispatchers.IO) {
             try {
-                val other = session.documentRepository.readDocumentFromUri(uri)
+                val other = StageTimer.measureSuspend(DiagnosticEvent.Stage.PARSE) {
+                    session.documentRepository.readDocumentFromUri(uri)
+                }
                 val result = DocumentDiffPolicy.compare(session.documentElements, other.content)
                 val name = runCatching { session.documentRepository.getFileName(uri) }
                     .getOrNull() ?: uri.lastPathSegment.orEmpty()
@@ -165,7 +169,7 @@ class FileManipulation(
                 if (ExportDocumentPolicy.shouldByteCopy(choice)) {
                     session.documentRepository.copyDocument(uri, destUri)
                 } else {
-                    val exportDocument = session.exportAdapter.adapt(session.documentElements, session.parsedDocument)
+                    val exportDocument = session.richDocumentForExport()
                     session.documentRepository.saveDocumentToUri(destUri, exportDocument)
                 }
                 val fileName = session.documentRepository.getFileName(destUri).ifBlank { destName }

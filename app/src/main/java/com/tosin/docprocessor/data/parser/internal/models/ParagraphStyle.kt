@@ -1,6 +1,7 @@
 package com.tosin.docprocessor.data.parser.internal.models
 
 import com.tosin.docprocessor.domain.document.model.style.Border
+import com.tosin.docprocessor.domain.document.model.style.DropCap
 import com.tosin.docprocessor.domain.document.model.style.Shading
 import com.tosin.docprocessor.domain.formatting.BidiPolicy
 
@@ -32,7 +33,8 @@ data class ParagraphStyle(
     /** Suppression zone at line end, in twips. */
     val hyphenationZone: Int? = null,
     /** `w:snapToGrid` — null/true snaps to the doc grid, false opts out (P-05). */
-    val snapToGrid: Boolean? = null
+    val snapToGrid: Boolean? = null,
+    val dropCap: DropCap? = null
 )
 
 data class ParagraphTabStop(

@@ -31,7 +31,7 @@ class SelectionDragControllerTest {
         val focus = mutableListOf<Triple<String, Int, DocumentSelection.Kind>>()
         val controller = SelectionDragController(
             onSelection = { selections += it },
-            elements = { elements },
+            catalog = { com.tosin.docprocessor.domain.editor.SelectionCatalog.fromElements(elements) },
             registry = SelectionSurfaceRegistry(),
             onFocusCaret = { id, offset, kind -> focus += Triple(id, offset, kind) }
         )

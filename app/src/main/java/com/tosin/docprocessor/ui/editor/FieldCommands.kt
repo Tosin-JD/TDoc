@@ -23,7 +23,7 @@ class FieldCommands(
     /** Field descriptors in document order for the field-code sheet (WF-L4). */
     fun fieldDescriptors(): List<FieldNodePolicy.FieldDescriptor> =
         FieldNodePolicy.descriptors(
-            session.exportAdapter.adapt(session.documentElements, session.parsedDocument).blocks
+            session.richDocumentForExport().blocks
         )
 
     fun openFieldCodeEditor(ordinal: Int) {
@@ -111,8 +111,7 @@ class FieldCommands(
     fun toggleShowFieldCodes() {
         val show = !session._uiState.value.showFieldCodes
         session._uiState.value = session._uiState.value.copy(showFieldCodes = show)
-        val synced = session.exportAdapter.adapt(session.documentElements, session.parsedDocument)
-        session.setDisplayedElements(support.adaptForDisplay(synced, show))
+        session.setShowFieldCodes(show)
         requestLayout()
     }
 }

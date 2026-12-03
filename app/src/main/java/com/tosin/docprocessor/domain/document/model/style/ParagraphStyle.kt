@@ -8,6 +8,17 @@ data class TabStop(
     val leader: String? = null
 )
 
+data class DropCap(
+    /** Lines the cap spans (OOXML `w:lines`; derived for ODT). */
+    val lines: Int = 3,
+    /** Gap between cap and text, points (OOXML `w:distance`). */
+    val distancePoints: Double? = null,
+    /** `drop` | `margin`; rendering treats both the same in v1. */
+    val kind: String = "drop",
+    /** ODT `style:drop-cap-length` resolved to points, when authored. */
+    val lengthPoints: Double? = null
+)
+
 data class ParagraphStyle(
     val styleId: String? = null,
     val styleName: String? = null,
@@ -48,7 +59,8 @@ data class ParagraphStyle(
     /** Linked character style id for `w:link` (WF-E16). */
     val linkedStyleId: String? = null,
     val uiPriority: Int? = null,
-    val qFormat: Boolean? = null
+    val qFormat: Boolean? = null,
+    val dropCap: DropCap? = null
 ) {
     fun mergedWith(other: ParagraphStyle): ParagraphStyle = ParagraphStyle(
         styleId = other.styleId ?: styleId,
@@ -80,6 +92,7 @@ data class ParagraphStyle(
         hyphenationZonePoints = other.hyphenationZonePoints ?: hyphenationZonePoints,
         snapToGrid = other.snapToGrid ?: snapToGrid,
         direction = other.direction ?: direction,
+        dropCap = other.dropCap ?: dropCap,
         defaultRunStyle = when {
             defaultRunStyle == null -> other.defaultRunStyle
             other.defaultRunStyle == null -> defaultRunStyle

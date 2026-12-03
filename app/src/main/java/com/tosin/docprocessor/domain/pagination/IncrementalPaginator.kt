@@ -73,22 +73,33 @@ class IncrementalPaginator(
 
         // Identical element → the pagination is unchanged. (A height-only
         // comparison is NOT sufficient: the element's rendered layout must be
-        // rebuilt whenever its content changed.)
-        if (previousElement == changedElement) {
+        // rebuilt whenever its content changed.) Size changes are excluded:
+        // index equality no longer implies element equality across an
+        // insert/delete.
+        if (previousData.content.size == newData.content.size && previousElement == changedElement) {
             return previousPages
         }
 
-        // Step 3: Find the page where the changed element is located
-        val affectedPageIndex = findPageContainingElement(previousPages, changedElement.id)
-            ?: return printPaginator.paginate(newData, dimensions, isDarkMode = isDarkMode)
+        // Step 3: Find the page where the edit is anchored. The anchor is the
+        // old element at the first divergence, so deletions and insertions
+        // repaginate the page that actually loses or gains content — never a
+        // later page whose prefix would be stale.
+        val affectedPageIndex = affectedPageIndexForEdit(
+            previousPages = previousPages,
+            previousData = previousData,
+            newData = newData
+        ) ?: return printPaginator.paginate(newData, dimensions, isDarkMode = isDarkMode)
 
         // Re-paginate from the FIRST element on the affected page so the
         // suffix starts on a page boundary — earlier elements on that page
-        // must be re-flowed together with the change.
-        val idToIndex = newData.content.mapIndexed { i, e -> e.id to i }.toMap()
-        val startIndex = previousPages[affectedPageIndex].elements
-            .mapNotNull { idToIndex[it.elementId] ?: idToIndex[it.logicalElementId] }
-            .minOrNull() ?: changedElementIndex
+        // must be re-flowed together with the change. [changedElementIndex]
+        // is folded in so inserted blocks that precede the page's first
+        // surviving old element are not skipped.
+        val startIndex = suffixStartIndex(
+            affectedPage = previousPages[affectedPageIndex],
+            newData = newData,
+            changedElementIndex = changedElementIndex
+        ) ?: return printPaginator.paginate(newData, dimensions, isDarkMode = isDarkMode)
         val repaginatedPages = printPaginator.paginate(
             newData, dimensions, startIndex, isDarkMode = isDarkMode
         )
@@ -131,21 +142,6 @@ class IncrementalPaginator(
         return sizeDifference > 0  // Size changed means elements were added/deleted
     }
 
-    /**
-     * Find which page in the list contains a specific element by ID.
-     */
-    private fun findPageContainingElement(pages: List<PageModel>, elementId: String): Int? {
-        for ((pageIndex, page) in pages.withIndex()) {
-            if (page.elements.any {
-                    it.elementId == elementId || it.logicalElementId == elementId
-                }
-            ) {
-                return pageIndex
-            }
-        }
-        return null
-    }
-
     override fun paginate(
         data: DocumentData,
         dimensions: PageDimensions,
@@ -177,4 +173,64 @@ class IncrementalPaginator(
         val settlementPageIndex: Int,
         val heightDifference: Float
     )
+}
+
+/**
+ * Resolves which previous page anchors suffix repagination for an edit
+ * (P4-T12 / P5-T11).
+ *
+ * The anchor is the *old* element at the first content divergence, so an
+ * insertion repaginates the page the new block lands on and a deletion
+ * repaginates the page that loses content — prefix pages containing only
+ * unchanged earlier elements stay reusable. A pure tail append anchors on the
+ * last page. Returns null when no safe anchor exists; callers must fall back
+ * to full pagination.
+ */
+internal fun affectedPageIndexForEdit(
+    previousPages: List<PageModel>,
+    previousData: DocumentData,
+    newData: DocumentData
+): Int? {
+    if (previousPages.isEmpty()) return null
+    val divergence = firstDivergenceIndex(previousData.content, newData.content)
+    if (divergence < 0) return null
+    if (divergence < previousData.content.size) {
+        findPageContainingElementId(previousPages, previousData.content[divergence].id)
+            ?.let { return it }
+        newData.content.getOrNull(divergence)?.id
+            ?.let { findPageContainingElementId(previousPages, it) }
+            ?.let { return it }
+        return null
+    }
+    return previousPages.lastIndex
+}
+
+/**
+ * First [DocumentData.content] index the suffix repagination must cover: the
+ * earliest surviving element of the affected page, pulled back to
+ * [changedElementIndex] when inserted blocks precede it (e.g. a prepend).
+ */
+internal fun suffixStartIndex(
+    affectedPage: PageModel,
+    newData: DocumentData,
+    changedElementIndex: Int
+): Int? {
+    val idToIndex = newData.content.mapIndexed { index, element -> element.id to index }.toMap()
+    val pageStart = affectedPage.elements
+        .mapNotNull { idToIndex[it.elementId] ?: idToIndex[it.logicalElementId] }
+        .minOrNull()
+    return listOfNotNull(pageStart, changedElementIndex).minOrNull()
+}
+
+/** Index of the first page containing [elementId], or null. */
+internal fun findPageContainingElementId(pages: List<PageModel>, elementId: String): Int? {
+    for ((pageIndex, page) in pages.withIndex()) {
+        if (page.elements.any {
+                it.elementId == elementId || it.logicalElementId == elementId
+            }
+        ) {
+            return pageIndex
+        }
+    }
+    return null
 }

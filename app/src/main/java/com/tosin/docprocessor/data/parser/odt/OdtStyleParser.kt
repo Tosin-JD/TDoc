@@ -54,13 +54,17 @@ class OdtStyleParser {
         }
 
         var alignment: String? = null
+        var dropCap = false
+        var dropCapLength: String? = null
         val paraPropNodes = styleElement.getElementsByTagNameNS(styleNs, "paragraph-properties")
         if (paraPropNodes.length > 0) {
             val props = paraPropNodes.item(0) as Element
             alignment = props.getAttributeNS(foNs, "text-align")
+            dropCap = props.getAttributeNS(styleNs, "drop-cap").equals("true", ignoreCase = true)
+            dropCapLength = props.getAttributeNS(styleNs, "drop-cap-length").takeIf { it.isNotBlank() }
         }
 
-        return StyleProperties(isBold, isItalic, isUnderline, color, fontSize, alignment)
+        return StyleProperties(isBold, isItalic, isUnderline, color, fontSize, alignment, dropCap, dropCapLength)
     }
 
     data class StyleProperties(
@@ -69,6 +73,8 @@ class OdtStyleParser {
         val isUnderline: Boolean = false,
         val color: String? = null,
         val fontSize: Float? = null,
-        val alignment: String? = null
+        val alignment: String? = null,
+        val dropCap: Boolean = false,
+        val dropCapLength: String? = null
     )
 }

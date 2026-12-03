@@ -37,9 +37,9 @@ class DiagnosticsAndSecurity(
 
     /** WF-R5: mark/unmark the document as final (persisted in settings). */
     fun setMarkedAsFinal(marked: Boolean) {
-        session.parsedDocument = session.parsedDocument.copy(
-            settings = session.parsedDocument.settings.copy(markedAsFinal = marked)
-        )
+        session.updateRichDocument("mark as final") { doc ->
+            doc.copy(settings = doc.settings.copy(markedAsFinal = marked))
+        }
         session._uiState.value = session._uiState.value.copy(
             isMarkedAsFinal = marked,
             finalEditAnyway = false
@@ -54,9 +54,9 @@ class DiagnosticsAndSecurity(
 
     /** WF-R4: set/clear the read-only recommendation flag. */
     fun setReadOnlyRecommendation(recommended: Boolean) {
-        session.parsedDocument = session.parsedDocument.copy(
-            settings = session.parsedDocument.settings.copy(readOnlyRecommended = recommended)
-        )
+        session.updateRichDocument("read-only recommendation") { doc ->
+            doc.copy(settings = doc.settings.copy(readOnlyRecommended = recommended))
+        }
         session._uiState.value = session._uiState.value.copy(isReadOnlyRecommended = recommended)
         session.syncDocumentState(hasUnsavedChanges = true)
     }

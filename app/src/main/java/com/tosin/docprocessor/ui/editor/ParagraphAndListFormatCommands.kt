@@ -15,6 +15,9 @@ import com.tosin.docprocessor.domain.formatting.ParagraphFormatUnits
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.style.ParagraphStyleEditPolicy
 import com.tosin.docprocessor.domain.style.StyleDeletionPolicy
+import com.tosin.docprocessor.domain.style.StyleLibraryPolicy
+import com.tosin.docprocessor.domain.style.StyleModificationPolicy
+import com.tosin.docprocessor.domain.style.StyleRenamePolicy
 
 /**
  * Applies paragraph formatting, styles, indentation, and list structures to document text.
@@ -41,7 +44,7 @@ class ParagraphAndListFormatCommands(
         val refreshOutline = patch.outlineLevel !is CharacterValue.Keep ||
                 patch.styleId !is CharacterValue.Keep ||
                 patch.styleName !is CharacterValue.Keep
-        session.applyMutation(next, "paragraph format", refreshOutline = refreshOutline)
+        session.commitProjectedTransform("paragraph format", next, refreshOutline = refreshOutline)
         session.refreshParagraphFormatState()
     }
 
@@ -59,7 +62,7 @@ class ParagraphAndListFormatCommands(
             session.documentElements, indices, ParagraphFormatUnits.INDENT_STEP_TWIPS
         )
         if (next != session.documentElements) {
-            session.applyMutation(next, "increase indent", coalesceKey = "indent")
+            session.commitProjectedTransform("increase indent", next)
         }
         session.refreshParagraphFormatState()
     }
@@ -74,7 +77,7 @@ class ParagraphAndListFormatCommands(
             session.documentElements, indices, -ParagraphFormatUnits.INDENT_STEP_TWIPS
         )
         if (next != session.documentElements) {
-            session.applyMutation(next, "decrease indent", coalesceKey = "indent")
+            session.commitProjectedTransform("decrease indent", next)
         }
         session.refreshParagraphFormatState()
     }
@@ -83,6 +86,124 @@ class ParagraphAndListFormatCommands(
     fun paragraphStyleEntries(): List<ParagraphStyleGalleryPolicy.Entry> =
         ParagraphStyleGalleryPolicy.entries(session.parsedDocument)
 
+    /** Validates a new or renamed paragraph-style name; null when usable. */
+    fun validateParagraphStyleName(name: String, excludingId: String? = null): String? =
+        StyleLibraryPolicy.validateName(
+            session.parsedDocument.styles, StyleLibraryPolicy.Kind.PARAGRAPH, name, excludingId
+        )
+
+    /** Gallery entry backing [styleId], or null when the id is unknown. */
+    private fun paragraphGalleryEntry(styleId: String): ParagraphStyleGalleryPolicy.Entry? =
+        paragraphStyleEntries().firstOrNull { it.id == styleId }
+            ?: StyleLibraryPolicy.defaultParagraphEntries().firstOrNull { it.id == styleId }
+                ?.let { fallback ->
+                    // Documents without a style catalogue still offer the
+                    // built-in fallbacks, so they must be applicable too.
+                    ParagraphStyleGalleryPolicy.Entry(
+                        id = fallback.id,
+                        name = fallback.name,
+                        style = com.tosin.docprocessor.domain.document.model.style.ParagraphStyle(
+                            styleId = fallback.id,
+                            styleName = fallback.name,
+                            alignment = when (fallback.preview.alignment) {
+                                "CENTER" -> com.tosin.docprocessor.domain.document.model.style.TextAlignment.CENTER
+                                "END" -> com.tosin.docprocessor.domain.document.model.style.TextAlignment.END
+                                else -> com.tosin.docprocessor.domain.document.model.style.TextAlignment.START
+                            },
+                            outlineLevel = fallback.preview.outlineLevel,
+                            keepNext = fallback.preview.outlineLevel != null,
+                            defaultRunStyle = com.tosin.docprocessor.domain.document.model.style.TextStyle(
+                                fontSizePoints = fallback.preview.fontSizePoints,
+                                bold = fallback.preview.bold.takeIf { it },
+                                italic = fallback.preview.italic.takeIf { it }
+                            )
+                        )
+                    )
+                }
+
+    private fun currentParagraph(): DocumentElement.Paragraph? {
+        val index = selectedParagraphFormatIndices().firstOrNull() ?: return null
+        return session.documentElements.getOrNull(index) as? DocumentElement.Paragraph
+    }
+
+    /**
+     * Creates a paragraph style from the formatting of the active paragraph
+     * (WF-E16). Returns the new style id, or null when it could not be
+     * created (read-only mode, no paragraph, or an invalid name).
+     */
+    fun createParagraphStyleFromSelection(name: String): String? {
+        if (!session.canEditBlocks()) return null
+        val paragraph = currentParagraph() ?: return null
+        val trimmed = name.trim()
+        if (StyleLibraryPolicy.validateName(
+                session.parsedDocument.styles, StyleLibraryPolicy.Kind.PARAGRAPH, trimmed
+            ) != null
+        ) {
+            return null
+        }
+        val (catalogue, style) = ParagraphStyleEditPolicy.fromSelection(
+            paragraph = paragraph,
+            name = trimmed,
+            basedOn = paragraph.style.styleId ?: "Normal",
+            catalogue = session.parsedDocument.styles
+        )
+        val newId = style.styleId ?: return null
+        if (!session.updateRichDocument("create paragraph style") { doc -> doc.copy(styles = catalogue) }) {
+            return null
+        }
+        // Applying the new style records the identity on the edited paragraph.
+        applyParagraphStyle(
+            ParagraphStyleGalleryPolicy.Entry(id = newId, name = trimmed, style = style)
+        )
+        return newId
+    }
+
+    /** Renames a paragraph style, migrating custom style ids (WF-E16). */
+    fun renameParagraphStyle(styleId: String, newName: String): String? {
+        if (!session.canEditBlocks()) return null
+        val catalogue = session.parsedDocument.styles
+        val key = StyleLibraryPolicy.catalogueKey(catalogue, StyleLibraryPolicy.Kind.PARAGRAPH, styleId)
+            ?: return null
+        if (StyleLibraryPolicy.validateName(
+                catalogue, StyleLibraryPolicy.Kind.PARAGRAPH, newName, excludingId = styleId
+            ) != null
+        ) {
+            return null
+        }
+        val (updated, elements) = StyleRenamePolicy.renameParagraphStyle(
+            catalogue, session.documentElements, key, newName
+        )
+        if (updated == catalogue) return null
+        session.commitProjectedTransform("rename paragraph style", elements, refreshOutline = true) { doc ->
+            doc.copy(styles = updated)
+        }
+        session.refreshParagraphFormatState()
+        return StyleLibraryPolicy.catalogueKey(updated, StyleLibraryPolicy.Kind.PARAGRAPH, newName.trim())
+    }
+
+    /**
+     * Restyles [styleId] from the active paragraph's direct formatting and
+     * cascades the change to every paragraph using the style (WF-E16).
+     */
+    fun updateParagraphStyleFromSelection(styleId: String): Boolean {
+        if (!session.canEditBlocks()) return false
+        val paragraph = currentParagraph() ?: return false
+        val catalogue = session.parsedDocument.styles
+        val key = StyleLibraryPolicy.catalogueKey(catalogue, StyleLibraryPolicy.Kind.PARAGRAPH, styleId)
+            ?: return false
+        val target = if (paragraph.style.styleId == key) paragraph
+        else paragraph.copy(style = paragraph.style.copy(styleId = key))
+        val (updated, elements) = StyleModificationPolicy.updateParagraphStyleFromSelection(
+            catalogue, session.documentElements, target
+        )
+        if (updated == catalogue) return false
+        session.commitProjectedTransform("update paragraph style", elements, refreshOutline = true) { doc ->
+            doc.copy(styles = updated)
+        }
+        session.refreshParagraphFormatState()
+        return true
+    }
+
     /** Applies a gallery paragraph style to the active paragraph selection (WF-E16). */
     fun applyParagraphStyle(entry: ParagraphStyleGalleryPolicy.Entry) {
         if (!session.canEditBlocks()) return
@@ -90,17 +211,31 @@ class ParagraphAndListFormatCommands(
         if (indices.isEmpty()) return
         val next = ParagraphStyleGalleryPolicy.apply(session.documentElements, indices, entry)
         if (next != session.documentElements) {
-            session.applyMutation(next, "paragraph style", refreshOutline = true)
+            session.commitProjectedTransform("paragraph style", next, refreshOutline = true)
         }
         session.refreshParagraphFormatState()
     }
 
-    fun saveParagraphStyle(entry: ParagraphStyleGalleryPolicy.Entry) {
-        if (!session.canEditBlocks()) return
+    /** Applies a paragraph style by id, resolving it through the gallery. */
+    fun applyParagraphStyleById(styleId: String): Boolean {
+        val entry = paragraphGalleryEntry(styleId) ?: return false
+        applyParagraphStyle(entry)
+        return true
+    }
+
+    fun saveParagraphStyle(entry: ParagraphStyleGalleryPolicy.Entry): String? {
+        if (!session.canEditBlocks()) return null
         val styles = session.parsedDocument.styles
-        val name = entry.name.trim().ifBlank { return }
+        val name = entry.name.trim().ifBlank { return null }
         val existing = styles.paragraphStyles[entry.id]
-        val (catalogue, _) = if (existing != null) {
+        if (StyleLibraryPolicy.validateName(
+                styles, StyleLibraryPolicy.Kind.PARAGRAPH, name,
+                excludingId = entry.id.takeIf { existing != null }
+            ) != null
+        ) {
+            return null
+        }
+        val (catalogue, created) = if (existing != null) {
             styles.copy(paragraphStyles = styles.paragraphStyles + (entry.id to entry.style.copy(
                 styleId = entry.id, styleName = name
             ))) to entry.style
@@ -109,21 +244,32 @@ class ParagraphAndListFormatCommands(
             paragraphProperties = entry.style,
             catalogue = styles
         )
-        session.parsedDocument = session.parsedDocument.copy(
-            styles = catalogue
-        )
-        session.syncDocumentState(hasUnsavedChanges = true)
+        session.updateRichDocument("save paragraph style") { doc ->
+            doc.copy(styles = catalogue)
+        }
+        return created.styleId
     }
 
-    fun deleteParagraphStyle(id: String) {
-        if (!session.canEditBlocks() || id.equals("Normal", true) || id.startsWith("Heading", true)) return
-        val (catalogue, elements) = StyleDeletionPolicy.deleteParagraphStyle(
-            session.parsedDocument.styles, session.documentElements, id
+    fun deleteParagraphStyle(id: String): Boolean {
+        if (!session.canEditBlocks()) return false
+        val catalogue = session.parsedDocument.styles
+        if (StyleLibraryPolicy.validateDelete(
+                catalogue, StyleLibraryPolicy.Kind.PARAGRAPH, id
+            ) != null
+        ) {
+            return false
+        }
+        val key = StyleLibraryPolicy.catalogueKey(catalogue, StyleLibraryPolicy.Kind.PARAGRAPH, id)
+            ?: return false
+        val (updated, elements) = StyleDeletionPolicy.deleteParagraphStyle(
+            catalogue, session.documentElements, key
         )
-        if (catalogue == session.parsedDocument.styles) return
-        session.parsedDocument = session.parsedDocument.copy(styles = catalogue)
-        session.applyMutation(elements, "delete paragraph style", refreshOutline = true)
-        session.syncDocumentState(hasUnsavedChanges = true)
+        if (updated == catalogue) return false
+        session.commitProjectedTransform("delete paragraph style", elements, refreshOutline = true) { doc ->
+            doc.copy(styles = updated)
+        }
+        session.refreshParagraphFormatState()
+        return true
     }
 
     /** Restores the document default paragraph style on the active selection. */
@@ -148,7 +294,7 @@ class ParagraphAndListFormatCommands(
         if (indices.isEmpty()) return
         val next = ListFormatPolicy.apply(session.documentElements, indices, patch)
         if (next != session.documentElements) {
-            session.applyMutation(next, "list format")
+            session.commitProjectedTransform("list format", next)
         }
         session.refreshListFormatState()
     }
@@ -245,7 +391,9 @@ class ParagraphAndListFormatCommands(
                 indentPoints = 0f
             )
         )
-        if (next != session.documentElements) session.applyMutation(next, "remove list formatting")
+        if (next != session.documentElements) {
+            session.commitProjectedTransform("remove list formatting", next)
+        }
         session.refreshListFormatState()
     }
 }

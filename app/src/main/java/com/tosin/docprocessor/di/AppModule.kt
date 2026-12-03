@@ -37,7 +37,6 @@ import com.tosin.docprocessor.data.repository.ThemeRepositoryImpl
 import com.tosin.docprocessor.domain.typography.FontFamilyResolver
 import com.tosin.docprocessor.domain.typography.TextFlowResolver
 import com.tosin.docprocessor.data.writer.WriterFactory
-import com.tosin.docprocessor.data.writer.common.LegacyDocumentExportAdapter
 import com.tosin.docprocessor.data.templates.AssetTemplateProvider
 import com.tosin.docprocessor.data.templates.TemplateProvider
 import com.tosin.docprocessor.ui.editor.EditorAndroidContext
@@ -55,11 +54,10 @@ object AppModule {
         @ApplicationContext context: Context,
         parserFactory: ParserFactory,
         writerFactory: WriterFactory,
-        exportAdapter: LegacyDocumentExportAdapter,
         parseDiagnosticsReporter: ParseDiagnosticsReporter,
         crashReporter: CrashReporter
     ): DocumentRepository = DocumentRepositoryImpl(
-        context, parserFactory, writerFactory, exportAdapter,
+        context, parserFactory, writerFactory,
         parseDiagnosticsReporter, crashReporter
     )
 

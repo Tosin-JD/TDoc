@@ -16,6 +16,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -52,7 +54,11 @@ public fun DocumentTable(
     showGridlines: Boolean = true,
     isEditable: Boolean = false,
     onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
-    typographyMode: TypographyMode = TypographyMode.PRINT
+    typographyMode: TypographyMode = TypographyMode.PRINT,
+    /** Grid coordinates of the cell whose text is on the native IME surface. */
+    activeCell: Pair<Int, Int>? = null,
+    /** Composes the native editor for the active cell. */
+    nativeCellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
 ) {
     if (model.isEmpty) return
 
@@ -60,7 +66,17 @@ public fun DocumentTable(
     val tokens = if (isDarkMode) DocumentColorTokens.Dark else DocumentColorTokens.Light
     val scrollState = rememberScrollState()
 
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = com.tosin.docprocessor.domain.editor.DocumentAccessibilityPolicy
+                    .tableDescription(
+                        rowCount = model.rows.size,
+                        columnCount = model.columnCount
+                    )
+            }
+    ) {
         // Bootstrap `.table-responsive` semantics: keep natural column widths
         // inside a horizontally scrollable wrapper. The readability floor is
         // viewport-aware so phones get narrower minimum columns (a layout
@@ -125,7 +141,9 @@ public fun DocumentTable(
                     showGridlines = showGridlines,
                     isEditable = isEditable,
                     onCellEdit = onCellEdit,
-                    typographyMode = typographyMode
+                    typographyMode = typographyMode,
+                    activeCell = activeCell,
+                    nativeCellEditor = nativeCellEditor
                 )
             }
         }
@@ -148,7 +166,9 @@ internal fun TableGrid(
     showGridlines: Boolean = true,
     isEditable: Boolean = false,
     onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
-    typographyMode: TypographyMode = TypographyMode.PRINT
+    typographyMode: TypographyMode = TypographyMode.PRINT,
+    activeCell: Pair<Int, Int>? = null,
+    nativeCellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
 ) {
     val placements = remember(model, columnWidthsDp.size) {
         buildList {
@@ -184,7 +204,17 @@ internal fun TableGrid(
                     isDarkMode = isDarkMode,
                     isEditable = isEditable && placement.cell.isCellEditable && onCellEdit != null,
                     onCellEdit = onCellEdit,
-                    typographyMode = typographyMode
+                    typographyMode = typographyMode,
+                    nativeEditor = if (
+                        isEditable &&
+                        nativeCellEditor != null &&
+                        placement.rowIndex == activeCell?.first &&
+                        placement.columnIndex == activeCell?.second
+                    ) {
+                        { nativeCellEditor(placement.rowIndex, placement.columnIndex) }
+                    } else {
+                        null
+                    }
                 )
             }
         },

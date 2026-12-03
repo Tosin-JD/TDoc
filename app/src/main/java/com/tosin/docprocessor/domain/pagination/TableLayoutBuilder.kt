@@ -121,12 +121,13 @@ internal class TableLayoutBuilder(
     fun rowFitCount(layout: TableRenderLayout, availableHeightPt: Float): Int {
         var consumedHeight = 0f
         var rowsThatFit = 0
-        layout.rowLayouts.forEachIndexed { index, rowLayout ->
+        // Rows are laid out sequentially, so the first row that does not fit
+        // ends the fragment; later rows cannot overtake it.
+        for (rowLayout in layout.rowLayouts) {
             val nextHeight = consumedHeight + rowLayout.heightPt
-            if (nextHeight <= availableHeightPt) {
-                consumedHeight = nextHeight
-                rowsThatFit = index + 1
-            }
+            if (nextHeight > availableHeightPt) break
+            consumedHeight = nextHeight
+            rowsThatFit++
         }
         return rowsThatFit
     }

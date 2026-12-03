@@ -43,13 +43,7 @@ class RichDocumentSupport(
         transform: (ParsedDocument) -> ParsedDocument
     ): Boolean {
         if (!session.canEditBlocks()) return false
-        val synced = session.exportAdapter.adapt(session.documentElements, session.parsedDocument)
-        val updated = transform(synced)
-        if (updated == synced) return false
-        session.parsedDocument = updated
-        val elements = richAdapter.adapt(updated)
-        session.applyMutation(elements, label, refreshOutline = true)
-        return true
+        return session.commitRichTransform(label, refreshOutline = true, transform = transform)
     }
 
     /** Plain text of the block matching the active editing element, if any. */
@@ -155,7 +149,7 @@ class RichDocumentSupport(
                 else -> Unit
             }
         }
-        session.exportAdapter.adapt(session.documentElements, session.parsedDocument).blocks.forEach(::visitBlock)
+        session.richDocumentForExport().blocks.forEach(::visitBlock)
         return out
     }
 

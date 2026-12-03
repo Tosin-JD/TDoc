@@ -130,6 +130,7 @@ internal class LegacyStyleProjection {
         afterAutospacing = style.afterAutospacing,
         autoHyphenate = style.autoHyphenate,
         hyphenationZonePoints = style.hyphenationZone?.div(20.0),
-        direction = style.direction?.name?.lowercase()
+        direction = style.direction?.name?.lowercase(),
+        dropCap = style.dropCap
     )
 }

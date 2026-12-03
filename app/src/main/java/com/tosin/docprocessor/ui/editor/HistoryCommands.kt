@@ -1,5 +1,7 @@
 package com.tosin.docprocessor.ui.editor
 
+import com.tosin.docprocessor.domain.editor.DocumentEditResult
+
 /**
  * Applies undo and redo snapshots to the open document.
  */
@@ -12,13 +14,37 @@ class HistoryCommands(
      * the document dirty and re-syncs outline/autosave.
      */
     fun undo() {
-        val restored = session.editHistory.undo(session.documentElements) ?: return
-        session.restoreHistorySnapshot(restored)
+        if (session.richDocumentStore.history.canUndo) {
+            when (session.richDocumentStore.undo()) {
+                is DocumentEditResult.Success -> {
+                    session.applyHistoryResult()
+                    session.syncDocumentState(
+                        hasUnsavedChanges = true,
+                        refreshOutline = true
+                    )
+                    session.onMutation?.invoke(true)
+                    return
+                }
+                else -> Unit
+            }
+        }
     }
 
     /** Reapplies the most recently undone mutation (WF-C20). */
     fun redo() {
-        val restored = session.editHistory.redo(session.documentElements) ?: return
-        session.restoreHistorySnapshot(restored)
+        if (session.richDocumentStore.history.canRedo) {
+            when (session.richDocumentStore.redo()) {
+                is DocumentEditResult.Success -> {
+                    session.applyHistoryResult()
+                    session.syncDocumentState(
+                        hasUnsavedChanges = true,
+                        refreshOutline = true
+                    )
+                    session.onMutation?.invoke(true)
+                    return
+                }
+                else -> Unit
+            }
+        }
     }
 }

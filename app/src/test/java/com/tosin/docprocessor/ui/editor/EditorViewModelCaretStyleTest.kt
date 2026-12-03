@@ -2,6 +2,7 @@ package com.tosin.docprocessor.ui.editor
 
 import androidx.compose.ui.text.AnnotatedString
 import com.tosin.docprocessor.data.parser.internal.models.TextSpan
+import com.tosin.docprocessor.data.writer.common.LegacyDocumentExportAdapter
 import com.tosin.docprocessor.domain.editor.DocumentSelection
 import com.tosin.docprocessor.domain.formatting.CharacterFormat
 import com.tosin.docprocessor.domain.model.DocumentElement
@@ -27,7 +28,9 @@ class EditorViewModelCaretStyleTest : EditorViewModelTestSupport() {
     ): DocumentElement.Paragraph {
         val paragraph = viewModel.documentElements[0] as DocumentElement.Paragraph
         val styled = paragraph.copy(spans = spans)
-        viewModel.session.documentElements = listOf(styled)
+        viewModel.session.replaceRichDocument(
+            LegacyDocumentExportAdapter().adapt(listOf(styled))
+        )
         return styled
     }
 
@@ -122,7 +125,9 @@ class EditorViewModelCaretStyleTest : EditorViewModelTestSupport() {
         viewModel.enterEditMode()
         val first = DocumentElement.Paragraph("a", listOf(TextSpan("one")))
         val second = DocumentElement.Paragraph("b", listOf(TextSpan("two")))
-        viewModel.session.applyMutation(listOf(first, second), "test setup")
+        viewModel.session.commitRichTransform("test setup") { doc ->
+            viewModel.session.exportAdapter.adapt(listOf(first, second), doc)
+        }
         viewModel.setActiveSelection(
             DocumentSelection.Parts(
                 listOf(

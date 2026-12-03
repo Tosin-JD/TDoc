@@ -35,6 +35,7 @@ object SpanCodec {
                             .put("text", block.text)
                             .put("headingLevel", block.headingLevel)
                             .put("spans", spansToJson(block.spans))
+                            .putOpt("tableRows", tableRowsToJson(block.tableRows))
                     )
                 }
             })
@@ -57,7 +58,8 @@ object SpanCodec {
                     }.getOrDefault(DocumentSelection.Kind.PARAGRAPH_TEXT),
                     spans = jsonToSpans(b.optJSONArray("spans")),
                     text = b.optString("text"),
-                    headingLevel = b.optInt("headingLevel", 0)
+                    headingLevel = b.optInt("headingLevel", 0),
+                    tableRows = jsonToTableRows(b.optJSONArray("tableRows"))
                 )
             }
             if (blocks.isEmpty()) return null
@@ -67,6 +69,57 @@ object SpanCodec {
                 blocks = blocks
             )
         }.getOrNull()
+    }
+
+    private fun tableRowsToJson(rows: List<List<SelectionSerializer.TableCell>>?): JSONArray? {
+        rows ?: return null
+        return JSONArray().also { rowArr ->
+            rows.forEach { row ->
+                rowArr.put(
+                    JSONArray().also { cellArr ->
+                        row.forEach { cell ->
+                            cellArr.put(
+                                JSONObject()
+                                    .put("text", cell.text)
+                                    .put(
+                                        "paragraphs",
+                                        JSONArray().also { paraArr ->
+                                            cell.paragraphs.forEach { spans ->
+                                                paraArr.put(spansToJson(spans) ?: JSONArray())
+                                            }
+                                        }
+                                    )
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private fun jsonToTableRows(arr: JSONArray?): List<List<SelectionSerializer.TableCell>>? {
+        arr ?: return null
+        val rows = mutableListOf<List<SelectionSerializer.TableCell>>()
+        for (r in 0 until arr.length()) {
+            val rowArr = arr.optJSONArray(r) ?: continue
+            val cells = mutableListOf<SelectionSerializer.TableCell>()
+            for (c in 0 until rowArr.length()) {
+                val cellObj = rowArr.optJSONObject(c) ?: continue
+                val paraArr = cellObj.optJSONArray("paragraphs")
+                val paragraphs = mutableListOf<List<TextSpan>>()
+                if (paraArr != null) {
+                    for (p in 0 until paraArr.length()) {
+                        paragraphs += jsonToSpans(paraArr.optJSONArray(p)).orEmpty()
+                    }
+                }
+                cells += SelectionSerializer.TableCell(
+                    paragraphs = paragraphs,
+                    text = cellObj.optString("text")
+                )
+            }
+            rows += cells
+        }
+        return rows
     }
 
     private fun spansToJson(spans: List<TextSpan>?): JSONArray? {

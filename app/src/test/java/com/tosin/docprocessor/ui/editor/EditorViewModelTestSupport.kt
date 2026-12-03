@@ -135,7 +135,8 @@ internal class CountingLayoutEngine(private val pageCount: Int = 1) : LayoutEngi
     override fun paginate(
         data: DocumentData,
         dimensions: PageDimensions,
-        isDarkMode: Boolean
+        isDarkMode: Boolean,
+        revision: com.tosin.docprocessor.domain.layout.LayoutRevision?
     ): LayoutEngine.Snapshot = LayoutEngine.Snapshot(
         pages = (0 until pageCount).map { index ->
             PageModel(
@@ -146,7 +147,8 @@ internal class CountingLayoutEngine(private val pageCount: Int = 1) : LayoutEngi
             )
         },
         estimatedPageCount = pageCount,
-        isFinal = true
+        isFinal = true,
+        revision = revision
     )
 
     override fun update(
@@ -154,10 +156,11 @@ internal class CountingLayoutEngine(private val pageCount: Int = 1) : LayoutEngi
         previousData: DocumentData?,
         currentData: DocumentData,
         dimensions: PageDimensions,
-        isDarkMode: Boolean
+        isDarkMode: Boolean,
+        revision: com.tosin.docprocessor.domain.layout.LayoutRevision?
     ): LayoutEngine.Snapshot {
         updates++
-        return paginate(currentData, dimensions, isDarkMode)
+        return paginate(currentData, dimensions, isDarkMode, revision)
     }
 
     override fun estimate(data: DocumentData, dimensions: PageDimensions): Int = pageCount

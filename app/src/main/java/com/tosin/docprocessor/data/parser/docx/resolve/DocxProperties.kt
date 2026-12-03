@@ -5,6 +5,7 @@ import com.tosin.docprocessor.data.parser.common.wAttr
 import com.tosin.docprocessor.data.parser.common.wFirst
 import com.tosin.docprocessor.domain.document.model.Units
 import com.tosin.docprocessor.domain.document.model.style.Border
+import com.tosin.docprocessor.domain.document.model.style.DropCap
 import com.tosin.docprocessor.domain.document.model.style.ParagraphStyle
 import com.tosin.docprocessor.domain.document.model.style.Shading
 import com.tosin.docprocessor.domain.document.model.style.TabStop
@@ -155,7 +156,23 @@ object DocxParagraphProperties {
             hyphenationZonePoints = Units.twipsToPoints(
                 pPr.wFirst("hyphenationZone")?.wAttr("val")?.toIntOrNull()
             ),
-            snapToGrid = DocxRunProperties.onOff(pPr.wFirst("snapToGrid"))
+            snapToGrid = DocxRunProperties.onOff(pPr.wFirst("snapToGrid")),
+            dropCap = parseDropCap(pPr.wFirst("framePr"))
+        )
+    }
+
+    private fun parseDropCap(framePr: Element?): DropCap? {
+        if (framePr == null) return null
+        val kind = framePr.wAttr("dropCap")?.lowercase() ?: return null
+        if (kind != "drop" && kind != "margin") return null
+        val lines = framePr.wAttr("lines")?.toIntOrNull()?.coerceIn(1, 20) ?: 3
+        val distancePoints = Units.twipsToPoints(
+            framePr.wAttr("distance")?.toIntOrNull()?.takeIf { it >= 0 }
+        )
+        return DropCap(
+            lines = lines,
+            distancePoints = distancePoints,
+            kind = kind
         )
     }
 

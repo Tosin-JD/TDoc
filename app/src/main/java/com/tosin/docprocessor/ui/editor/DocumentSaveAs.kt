@@ -1,7 +1,9 @@
 package com.tosin.docprocessor.ui.editor
 
 import android.net.Uri
+import com.tosin.docprocessor.core.perf.StageTimer
 import com.tosin.docprocessor.data.local.entities.RecentFile
+import com.tosin.docprocessor.domain.diagnostics.DiagnosticEvent
 import com.tosin.docprocessor.domain.document.DocumentOutputTarget
 import com.tosin.docprocessor.domain.document.SaveAsDocumentPolicy
 import com.tosin.docprocessor.domain.document.SaveAsResult
@@ -60,9 +62,10 @@ class DocumentSaveAs(
                         return@launch
                     }
                 }
-                val exportDocument = session.exportAdapter.adapt(session.documentElements, session.parsedDocument)
-                session.documentRepository.saveDocumentToUri(uri, exportDocument)
-                session.parsedDocument = exportDocument
+                val exportDocument = session.richDocumentForExport()
+                StageTimer.measureSuspend(DiagnosticEvent.Stage.EXPORT) {
+                    session.documentRepository.saveDocumentToUri(uri, exportDocument)
+                }
                 session.draftRepository.deleteDraft(uri.toString())
                 session.autosaveCoordinator.cancel(uri.toString())
                 val extension = fileName.substringAfterLast('.', "")

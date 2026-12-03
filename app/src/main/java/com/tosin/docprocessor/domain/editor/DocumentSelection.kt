@@ -10,7 +10,7 @@ package com.tosin.docprocessor.domain.editor
  * (copy/cut/delete/format) must handle both shapes.
  */
 sealed interface DocumentSelection {
-    enum class Kind { PARAGRAPH_TEXT, HEADING_TEXT }
+    enum class Kind { PARAGRAPH_TEXT, HEADING_TEXT, TABLE, OBJECT }
 
     /** First element of the selection; for [Range] the only element. */
     val elementId: String

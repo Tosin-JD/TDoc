@@ -37,6 +37,7 @@ internal class FileActionFakeDocumentRepository(
     var saveCalls = 0
     var saveHook: (suspend () -> Unit)? = null
     val savedUris = mutableListOf<String>()
+    val savedDocuments = mutableListOf<ParsedDocument>()
 
     override suspend fun readDocumentFromUri(uri: Uri): ParseResult {
         return ParseResult(
@@ -57,6 +58,7 @@ internal class FileActionFakeDocumentRepository(
         saveHook?.invoke()
         saveError?.let { throw it }
         savedUris += uri.toString()
+        savedDocuments += document
     }
 
     override suspend fun getFileName(uri: Uri): String =

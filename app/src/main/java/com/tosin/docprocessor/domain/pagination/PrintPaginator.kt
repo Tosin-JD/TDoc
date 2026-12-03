@@ -39,7 +39,9 @@ class PrintPaginator(
         tableLayouts, imageLayoutConfig
     )
     private val layoutFactory = ElementLayoutFactory(textMeasurer, unitConverter, measurer, tableLayouts)
-    private val splitter = ElementSplitter(textMeasurer, flowController, indentationResolver, tableLayouts)
+    private val splitter = ElementSplitter(
+        textMeasurer, unitConverter, flowController, indentationResolver, tableLayouts
+    )
     private val positioned = PositionedElementFactory(measurer, layoutFactory, indentationResolver, spacingResolver)
 
     private val headerFooterBinder = HeaderFooterPageBinder(textMeasurer, PrintHeaderFooterSelection)

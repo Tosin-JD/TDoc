@@ -56,7 +56,8 @@ internal object LegacyStyleMapper {
         direction = BidiPolicy.parse(style.direction),
         autoHyphenate = style.autoHyphenate == true,
         hyphenationZone = style.hyphenationZonePoints?.times(20)?.toInt(),
-        snapToGrid = style.snapToGrid
+        snapToGrid = style.snapToGrid,
+        dropCap = style.dropCap
     )
 
     fun alignment(value: TextAlignment): ParagraphAlignment = when (value) {

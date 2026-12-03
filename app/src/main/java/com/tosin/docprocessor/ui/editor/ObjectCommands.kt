@@ -39,7 +39,7 @@ class ObjectCommands(
     fun updateImageMetadata(imageId: String, altText: String?, caption: String?) {
         if (!session.canEditBlocks()) return
         val updated = ImageMetadataPolicy.updateImage(session.documentElements, imageId, altText, caption)
-        if (updated != session.documentElements) session.applyMutation(updated, "edit image")
+        if (updated != session.documentElements) session.commitProjectedTransform("edit image", updated)
     }
 
     /** Applies the complete picture properties sheet (WF-I10–I14) in one undo step. */
@@ -49,14 +49,14 @@ class ObjectCommands(
         val updated = if (pictureUpdate === session.documentElements) {
             ObjectEditPolicy.updateFrame(session.documentElements, targetId, format.toFrameStyle())
         } else pictureUpdate
-        if (updated != session.documentElements) session.applyMutation(updated, "edit picture")
+        if (updated != session.documentElements) session.commitProjectedTransform("edit picture", updated)
     }
 
     /** Convenience handler for the toolbar's wrap-mode menu (WF-I10). */
     fun setPictureWrap(targetId: String, wrapKind: PictureWrapKind) {
         if (!session.canEditBlocks()) return
         val updated = PictureEditPolicy.updateWrap(session.documentElements, targetId, wrapKind)
-        if (updated != session.documentElements) session.applyMutation(updated, "change picture wrap")
+        if (updated != session.documentElements) session.commitProjectedTransform("change picture wrap", updated)
     }
 
     /** Reads the current sheet values for one picture (image or drawing). */
@@ -80,7 +80,7 @@ class ObjectCommands(
         if (!session.canEditBlocks()) return
         val index = activeInsertionIndex() ?: session.documentElements.lastIndex
         val element = DocumentElement.Image(sourceUri = sourceUri, altText = altText ?: "Picture", frameStyle = defaultFrame())
-        session.applyMutation(ObjectEditPolicy.insertAfter(session.documentElements, index, element), "insert image")
+        session.commitProjectedTransform("insert image", ObjectEditPolicy.insertAfter(session.documentElements, index, element))
     }
 
     /** Replaces the source of the picture currently open in the properties sheet (WF-I6). */
@@ -90,7 +90,7 @@ class ObjectCommands(
         val updated = ObjectEditPolicy.replaceImageSource(session.documentElements, targetId, sourceUri)
         if (updated == session.documentElements) return
         previousSource?.let { source -> session.imageLoader?.evictNow(source) }
-        session.applyMutation(updated, "replace image")
+        session.commitProjectedTransform("replace image", updated)
     }
 
     /** Applies a new display size in points to any framed object (WF-I7). */
@@ -104,7 +104,7 @@ class ObjectCommands(
                 heightPoints = heightPoints.takeIf { it.isFinite() && it > 0.0 }
             )
         )
-        if (updated != session.documentElements) session.applyMutation(updated, "resize picture")
+        if (updated != session.documentElements) session.commitProjectedTransform("resize picture", updated)
     }
 
     /** Updates crop insets or mirror flags through one mutation (WF-I8/I9). */
@@ -123,7 +123,7 @@ class ObjectCommands(
                 flipHorizontal = flipHorizontal ?: current.flipHorizontal, flipVertical = flipVertical ?: current.flipVertical
             )
         )
-        if (updated != session.documentElements) session.applyMutation(updated, "edit picture geometry")
+        if (updated != session.documentElements) session.commitProjectedTransform("edit picture geometry", updated)
     }
 
     /** Inserts one of the new object kinds at the active block. */
@@ -131,21 +131,21 @@ class ObjectCommands(
         if (!session.canEditBlocks()) return
         val index = activeInsertionIndex() ?: session.documentElements.lastIndex
         val element = createObject(kind, defaultFrame())
-        session.applyMutation(ObjectEditPolicy.insertAfter(session.documentElements, index, element), "insert ${ObjectEditPolicy.label(kind)}")
+        session.commitProjectedTransform("insert ${ObjectEditPolicy.label(kind)}", ObjectEditPolicy.insertAfter(session.documentElements, index, element))
     }
 
     /** Edits rich text carried by shapes, text boxes and WordArt. */
     fun updateObjectText(targetId: String, text: String) {
         if (!session.canEditBlocks()) return
         val updated = ObjectEditPolicy.updateText(session.documentElements, targetId, text)
-        if (updated != session.documentElements) session.applyMutation(updated, "edit object text")
+        if (updated != session.documentElements) session.commitProjectedTransform("edit object text", updated)
     }
 
     /** Applies an authored frame to any framed object. */
     fun updateObjectFrame(targetId: String, frameStyle: FrameStyle) {
         if (!session.canEditBlocks()) return
         val updated = ObjectEditPolicy.updateFrame(session.documentElements, targetId, frameStyle)
-        if (updated != session.documentElements) session.applyMutation(updated, "edit object frame")
+        if (updated != session.documentElements) session.commitProjectedTransform("edit object frame", updated)
     }
 
     /** Replaces chart data in one mutation / undo step. */
@@ -154,7 +154,7 @@ class ObjectCommands(
         categories: List<String>, series: List<ChartSeries>
     ) {
         if (!session.canEditBlocks()) return
-        session.applyMutation(ObjectEditPolicy.updateChart(session.documentElements, targetId, chartType, title, categories, series), "edit chart data")
+        session.commitProjectedTransform("edit chart data", ObjectEditPolicy.updateChart(session.documentElements, targetId, chartType, title, categories, series))
     }
 
     /** Replaces SmartArt nodes/connectors in one mutation / undo step. */
@@ -163,7 +163,7 @@ class ObjectCommands(
         nodes: List<DiagramNode>, connectors: List<DiagramConnector>
     ) {
         if (!session.canEditBlocks()) return
-        session.applyMutation(ObjectEditPolicy.updateSmartArt(session.documentElements, targetId, layout, nodes, connectors), "edit diagram")
+        session.commitProjectedTransform("edit diagram", ObjectEditPolicy.updateSmartArt(session.documentElements, targetId, layout, nodes, connectors))
     }
 
     fun updateEquationData(targetId: String, latex: String?, omml: String?) {
@@ -179,7 +179,7 @@ class ObjectCommands(
             session.documentElements, targetId = targetId,
             latex = resolvedLatex, omml = resolvedOmml, linear = normalizedLinear ?: resolvedLatex
         )
-        if (updated != session.documentElements) session.applyMutation(updated, "edit equation")
+        if (updated != session.documentElements) session.commitProjectedTransform("edit equation", updated)
     }
 
     fun convertEquation(targetId: String, target: EquationConversionService.Target) {
@@ -200,29 +200,29 @@ class ObjectCommands(
 
     fun toggleEquationNumbering(targetId: String) {
         val element = session.documentElements.filterIsInstance<DocumentElement.Equation>().firstOrNull { it.id == targetId } ?: return
-        session.applyMutation(ObjectEditPolicy.setEquationNumbering(session.documentElements, targetId, numbered = !element.numbered), "toggle equation numbering")
+        session.commitProjectedTransform("toggle equation numbering", ObjectEditPolicy.setEquationNumbering(session.documentElements, targetId, numbered = !element.numbered))
         renumberEquations()
     }
 
     private fun renumberEquations() {
         val numbers = EquationNumberingPolicy.assign(session.documentElements)
         val updated = ObjectEditPolicy.updateEquationNumbers(session.documentElements, numbers)
-        if (updated != session.documentElements) session.applyMutation(updated, "renumber equations")
+        if (updated != session.documentElements) session.commitProjectedTransform("renumber equations", updated)
     }
 
     fun updateMediaData(targetId: String, sourceUri: String, mimeType: String?, caption: String?) {
         if (!session.canEditBlocks()) return
-        session.applyMutation(ObjectEditPolicy.updateMedia(session.documentElements, targetId, sourceUri, mimeType, caption), "edit media")
+        session.commitProjectedTransform("edit media", ObjectEditPolicy.updateMedia(session.documentElements, targetId, sourceUri, mimeType, caption))
     }
 
     fun updateWordArtStyle(targetId: String, textStyle: TextStyle) {
         if (!session.canEditBlocks()) return
-        session.applyMutation(ObjectEditPolicy.updateWordArtStyle(session.documentElements, targetId, textStyle), "edit wordart style")
+        session.commitProjectedTransform("edit wordart style", ObjectEditPolicy.updateWordArtStyle(session.documentElements, targetId, textStyle))
     }
 
     fun updateIconData(targetId: String, iconName: String, sourceUri: String?) {
         if (!session.canEditBlocks()) return
-        session.applyMutation(ObjectEditPolicy.updateIcon(session.documentElements, targetId, iconName, sourceUri), "edit icon")
+        session.commitProjectedTransform("edit icon", ObjectEditPolicy.updateIcon(session.documentElements, targetId, iconName, sourceUri))
     }
 
     fun prepareObjectInsertion(kind: InsertObjectKind) {
@@ -244,7 +244,7 @@ class ObjectCommands(
             wrapStyle = PictureWrapKind.SQUARE.asString()
         )
         val element = createObject(kind, frame)
-        session.applyMutation(ObjectEditPolicy.insertAfter(session.documentElements, session.documentElements.lastIndex, element), "draw ${ObjectEditPolicy.label(kind)}")
+        session.commitProjectedTransform("draw ${ObjectEditPolicy.label(kind)}", ObjectEditPolicy.insertAfter(session.documentElements, session.documentElements.lastIndex, element))
         session._uiState.value = session._uiState.value.copy(pendingObjectKind = null)
     }
 

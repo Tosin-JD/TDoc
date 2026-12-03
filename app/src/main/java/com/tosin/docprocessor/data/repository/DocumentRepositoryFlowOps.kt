@@ -10,7 +10,6 @@ import com.tosin.docprocessor.data.parser.text.PlainTextDocumentParser
 import com.tosin.docprocessor.data.templates.TemplatePackageCopier
 import com.tosin.docprocessor.data.writer.DocumentOutputFormatResolver
 import com.tosin.docprocessor.data.writer.common.DocumentTemplateFactory
-import com.tosin.docprocessor.data.writer.common.LegacyDocumentExportAdapter
 import com.tosin.docprocessor.domain.document.DiagnosticCode
 import com.tosin.docprocessor.domain.document.ParseDiagnostic
 import com.tosin.docprocessor.domain.document.ParseResult
@@ -19,8 +18,6 @@ import com.tosin.docprocessor.domain.model.DocumentData
 import com.tosin.docprocessor.domain.model.DocumentTemplate
 import com.tosin.docprocessor.domain.model.MimeTypes
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -32,33 +29,10 @@ import java.io.File
 internal class DocumentRepositoryFlowOps(
     private val context: Context,
     private val parserFactory: ParserFactory,
-    private val exportAdapter: LegacyDocumentExportAdapter,
     private val parseDiagnosticsReporter: ParseDiagnosticsReporter,
     private val support: DocumentRepositorySupport,
     private val getFileName: suspend (Uri) -> String
 ) {
-    /** Emits the document parsed from a local file path. */
-    fun loadDocument(filePath: String): Flow<DocumentData> = flow {
-        val file = File(filePath)
-        if (!file.exists()) {
-            throw IllegalArgumentException("File not found: $filePath")
-        }
-        val document = parseDocument(filePath)
-        emit(document)
-    }
-
-    /** Writes a legacy document to its local file path. */
-    fun saveDocument(document: DocumentData): Flow<Unit> = flow {
-        val file = File(document.id.ifEmpty { document.filename })
-        file.outputStream().use { outputStream ->
-            val name = file.name.ifBlank { document.filename }
-            val mimeType = DocumentOutputFormatResolver.resolve(name, MimeTypes.fromExtension(document.format))
-            val parsed = exportAdapter.adapt(document.elements)
-            support.writeDocument(parsed, mimeType, outputStream, document.elements)
-        }
-        emit(Unit)
-    }
-
     /** Parses a local file into the legacy document model. */
     suspend fun parseDocument(filePath: String): DocumentData =
         withContext(Dispatchers.IO) {

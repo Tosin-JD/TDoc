@@ -11,6 +11,7 @@ import com.tosin.docprocessor.data.parser.internal.models.TextSpan
 import com.tosin.docprocessor.domain.document.FieldNodePolicy
 import com.tosin.docprocessor.domain.document.HeaderFooterFieldsPolicy
 import com.tosin.docprocessor.domain.document.model.BlockNode
+import com.tosin.docprocessor.domain.document.model.DocumentIdentity
 import com.tosin.docprocessor.domain.document.model.HeaderFooterKind as DomainHeaderFooterKind
 import com.tosin.docprocessor.domain.document.model.HeaderFooterStory
 import com.tosin.docprocessor.domain.document.model.InlineNode
@@ -22,6 +23,11 @@ import com.tosin.docprocessor.domain.model.DocumentElement
 /**
  * Block recursion plus all non-paragraph block projections. The unused
  * [metadataElement] is retained verbatim for parity with the original adapter.
+ *
+ * Text-bearing projections (paragraphs, headings, note pseudo-paragraphs)
+ * carry the rich block's [DocumentIdentity] stable id so flat surfaces can be
+ * addressed by model position during the P2 migration; continuation fragments
+ * of a split paragraph keep fresh ids.
  */
 internal class LegacyBlockProjector(
     private val paragraphs: LegacyParagraphProjector,
@@ -33,6 +39,23 @@ internal class LegacyBlockProjector(
     private val styles: LegacyStyleMapper,
     private val spans: LegacySpanProjector
 ) {
+
+    /**
+     * Assigns the rich block's path-derived identity to projected non-text
+     * elements. Paragraphs/headings already carry their own stable ids; this
+     * keeps objects, rules, tables and section markers addressable across
+     * projection rebuilds (P5-T11).
+     */
+    private fun stableElements(
+        elements: List<DocumentElement>,
+        stableId: String
+    ): List<DocumentElement> = when (elements.size) {
+        0 -> elements
+        1 -> elements.map { it.withStableId(stableId) }
+        else -> elements.mapIndexed { index, element ->
+            element.withStableId("$stableId:$index")
+        }
+    }
 
     private fun metadataElement(document: ParsedDocument): DocumentElement {
         val meta = document.metadata
@@ -64,7 +87,14 @@ internal class LegacyBlockProjector(
         )
     }
 
-    fun project(nodes: List<BlockNode>): List<DocumentElement> {
+    fun project(nodes: List<BlockNode>, idRoot: String = "root"): List<DocumentElement> =
+        projectAt(nodes, idRoot)
+
+    private fun projectAt(
+        nodes: List<BlockNode>,
+        parentPath: String,
+        firstIndex: Int = 0
+    ): List<DocumentElement> {
         val output = mutableListOf<DocumentElement>()
         // DOCX `w:sectPr` describes the section that ENDS at the break, while the
         // flat model's Section element describes the section that STARTS after
@@ -75,52 +105,69 @@ internal class LegacyBlockProjector(
             .map { it.style }
         var docxBreakIndex = 0
         val pendingDocxSections = ArrayDeque<SectionProperties>()
-        nodes.forEach { node ->
+        var sectionCounter = 0
+        nodes.forEachIndexed { index, node ->
+            val path = "$parentPath:${firstIndex + index}"
+            val stableId = DocumentIdentity.blockId(node.anchor, path).value
+            fun nextSectionId(): String =
+                DocumentIdentity.blockId(node.anchor, "$path:section:${sectionCounter++}").value
             val isDocxBoundary = node is BlockNode.SectionBreak &&
                     node.anchor?.part?.contains("word/document.xml") == true
             if (!isDocxBoundary) {
                 while (pendingDocxSections.isNotEmpty()) {
-                    output += DocumentElement.Section(properties = pendingDocxSections.removeFirst())
+                    output += DocumentElement.Section(
+                        id = nextSectionId(),
+                        properties = pendingDocxSections.removeFirst()
+                    )
                 }
             }
             when (node) {
                 is BlockNode.Heading -> {
                     val spanResult = spans.spans(node.inlines)
                     output += DocumentElement.SectionHeader(
+                        id = stableId,
                         text = text.inlineText(node.inlines),
                         level = node.level,
                         style = styles.paragraphStyle(node.style),
                         spans = spanResult.spans,
                         anchorName = node.anchorName
                     )
-                    output += spanResult.drawings.map { it.element }
+                    output += stableElements(spanResult.drawings.map { it.element }, "$stableId:drawing")
                 }
 
-                is BlockNode.Paragraph -> output += paragraphs.paragraphElements(node)
-                is BlockNode.ListBlock -> node.items.forEach { item ->
-                    item.blocks.forEach { child ->
+                is BlockNode.Paragraph -> output += paragraphs.paragraphElements(node, stableId)
+                is BlockNode.ListBlock -> node.items.forEachIndexed { itemIndex, item ->
+                    item.blocks.forEachIndexed { blockIndex, child ->
+                        val childPath = "$path:child:$itemIndex"
                         if (child is BlockNode.Paragraph) {
                             output += paragraphs.paragraphElements(
                                 child.copy(
                                     listMarker = item.marker,
                                     style = child.style
-                                )
+                                ),
+                                DocumentIdentity.blockId(child.anchor, "$childPath:$blockIndex").value
                             )
                         } else {
-                            output += project(listOf(child))
+                            output += projectAt(
+                                listOf(child),
+                                childPath,
+                                firstIndex = blockIndex
+                            )
                         }
                     }
                 }
 
-                is BlockNode.ListItem -> output += project(node.blocks)
-                is BlockNode.Table -> output += tables.table(node)
+                is BlockNode.ListItem -> output += projectAt(node.blocks, "$path:child:0")
+                is BlockNode.Table -> output += tables.table(node, stableId)
                 is BlockNode.TableRow, is BlockNode.TableCell -> Unit
                 is BlockNode.NoteSeparator -> output += DocumentElement.Paragraph(
+                    id = stableId,
                     spans = listOf(TextSpan(text = figures.noteSeparatorLabel(node.kind))),
                     richBlock = node
                 )
 
                 is BlockNode.NoteContinuationHeader -> output += DocumentElement.Paragraph(
+                    id = stableId,
                     spans = listOf(
                         TextSpan(
                             text = "Continued" + (node.pageNumber?.let { " — page $it" } ?: ""),
@@ -130,12 +177,12 @@ internal class LegacyBlockProjector(
                     richBlock = node
                 )
 
-                is BlockNode.Figure -> output += figures.figure(node)
+                is BlockNode.Figure -> output += stableElements(figures.figure(node), stableId)
                 is BlockNode.Shape -> output += DocumentElement.Shape(
                     shapeType = node.shapeType,
                     frameStyle = node.frameStyle,
                     text = node.text
-                )
+                ).withStableId(stableId)
 
                 is BlockNode.TextBox -> {
                     // Multi-paragraph boxes are flattened with `\n` soft breaks
@@ -149,14 +196,14 @@ internal class LegacyBlockProjector(
                     output += DocumentElement.TextBox(
                         spans = boxSpans,
                         frameStyle = node.frameStyle
-                    )
+                    ).withStableId(stableId)
                 }
 
                 is BlockNode.WordArt -> output += DocumentElement.WordArt(
                     text = node.text,
                     frameStyle = node.frameStyle,
                     textStyle = node.textStyle
-                )
+                ).withStableId(stableId)
 
                 is BlockNode.Chart -> output += DocumentElement.Chart(
                     chartType = node.chartType,
@@ -164,20 +211,20 @@ internal class LegacyBlockProjector(
                     categories = node.categories,
                     series = node.series,
                     frameStyle = node.frameStyle
-                )
+                ).withStableId(stableId)
 
                 is BlockNode.SmartArt -> output += DocumentElement.SmartArt(
                     layout = node.layout,
                     nodes = node.nodes,
                     connectors = node.connectors,
                     frameStyle = node.frameStyle
-                )
+                ).withStableId(stableId)
 
                 is BlockNode.Icon -> output += DocumentElement.Icon(
                     iconName = node.iconName,
                     sourceUri = node.sourceUri,
                     frameStyle = node.frameStyle
-                )
+                ).withStableId(stableId)
 
                 is BlockNode.OleObject -> output += DocumentElement.EmbeddedObject(
                     info = EmbeddedObjectInfo(
@@ -187,7 +234,7 @@ internal class LegacyBlockProjector(
                         description = node.info.description
                     ),
                     frameStyle = node.frameStyle
-                )
+                ).withStableId(stableId)
 
                 is BlockNode.Equation -> output += DocumentElement.Equation(
                     latex = node.latex,
@@ -199,14 +246,14 @@ internal class LegacyBlockProjector(
                     anchorName = node.anchorName,
                     numbered = node.numbered,
                     number = node.number
-                )
+                ).withStableId(stableId)
 
                 is BlockNode.Media -> output += DocumentElement.Media(
                     sourceUri = node.sourceUri,
                     mimeType = node.mimeType,
                     caption = node.caption,
                     frameStyle = node.frameStyle
-                )
+                ).withStableId(stableId)
 
                 is BlockNode.SectionBreak -> {
                     if (isDocxBoundary) {
@@ -218,6 +265,7 @@ internal class LegacyBlockProjector(
                                 output.add(
                                     0,
                                     DocumentElement.Section(
+                                        id = nextSectionId(),
                                         properties = sections.sectionProperties(breakStyle)
                                     )
                                 )
@@ -235,32 +283,67 @@ internal class LegacyBlockProjector(
                                 }
                         }
                     } else {
-                        output += DocumentElement.Section(properties = sections.sectionProperties(node))
+                        output += DocumentElement.Section(
+                            id = nextSectionId(),
+                            properties = sections.sectionProperties(node)
+                        )
                     }
                 }
 
-                is BlockNode.PageBreak -> output += DocumentElement.PageBreak()
-                is BlockNode.HorizontalRule -> output += DocumentElement.HorizontalRule(style = node.style)
-                is BlockNode.IndexBlock -> output += figures.indexBlockElements(node)
+                is BlockNode.PageBreak -> output += DocumentElement.PageBreak().withStableId(stableId)
+                is BlockNode.HorizontalRule -> output += DocumentElement.HorizontalRule(
+                    style = node.style
+                ).withStableId(stableId)
+                is BlockNode.IndexBlock -> output += stableElements(
+                    figures.indexBlockElements(node),
+                    stableId
+                )
 
                 is BlockNode.NoteBody -> output += DocumentElement.Note(
                     info = NoteInfo(
                         styles.noteKind(node.kind), node.noteId, text.plainText(node.blocks)
                     )
-                )
+                ).withStableId(stableId)
 
                 is BlockNode.RevisionBlock -> {
                     // WF-C30/R-03: keep the revision kind on the flattened
                     // paragraphs so block-level w:del/w:moveFrom render as
                     // markup instead of normal body text and round-trip.
                     val mark = spans.revisionMark(node.kind, node.author, node.date, node.details)
-                    output += project(node.blocks).map { stampRevision(it, mark) }
+                    output += projectAt(node.blocks, "$path:child:0").map { stampRevision(it, mark) }
                 }
 
-                is BlockNode.Opaque -> output += drawings.unsupported(node.node)
+                is BlockNode.Opaque -> output += drawings.unsupported(node.node).withStableId(stableId)
             }
         }
         return output
+    }
+
+    /** Re-identifies a projected element with a deterministic rich-derived id. */
+    private fun DocumentElement.withStableId(id: String): DocumentElement = when (this) {
+        is DocumentElement.Paragraph -> copy(id = id)
+        is DocumentElement.Table -> copy(id = id)
+        is DocumentElement.Image -> copy(id = id)
+        is DocumentElement.SectionHeader -> copy(id = id)
+        is DocumentElement.Section -> copy(id = id)
+        is DocumentElement.HeaderFooter -> copy(id = id)
+        is DocumentElement.Note -> copy(id = id)
+        is DocumentElement.Comment -> copy(id = id)
+        is DocumentElement.Bookmark -> copy(id = id)
+        is DocumentElement.Field -> copy(id = id)
+        is DocumentElement.Metadata -> copy(id = id)
+        is DocumentElement.Drawing -> copy(id = id)
+        is DocumentElement.EmbeddedObject -> copy(id = id)
+        is DocumentElement.PageBreak -> copy(id = id)
+        is DocumentElement.HorizontalRule -> copy(id = id)
+        is DocumentElement.Shape -> copy(id = id)
+        is DocumentElement.TextBox -> copy(id = id)
+        is DocumentElement.WordArt -> copy(id = id)
+        is DocumentElement.Chart -> copy(id = id)
+        is DocumentElement.SmartArt -> copy(id = id)
+        is DocumentElement.Icon -> copy(id = id)
+        is DocumentElement.Equation -> copy(id = id)
+        is DocumentElement.Media -> copy(id = id)
     }
 
     /** Applies [mark] to text-bearing elements that do not already carry one. */

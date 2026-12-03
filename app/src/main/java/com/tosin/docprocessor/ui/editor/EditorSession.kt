@@ -11,11 +11,22 @@ import com.tosin.docprocessor.data.diagnostics.CrashReporter
 import com.tosin.docprocessor.data.draft.DraftRepository
 import com.tosin.docprocessor.data.local.HomePreferences
 import com.tosin.docprocessor.data.writer.common.LegacyDocumentExportAdapter
+import com.tosin.docprocessor.data.writer.common.LegacyInlineProjection
+import com.tosin.docprocessor.domain.document.model.BlockNode
+import com.tosin.docprocessor.domain.document.model.StableNodeId
+import com.tosin.docprocessor.domain.editor.RichDocumentTraversal
 import com.tosin.docprocessor.domain.editor.DocumentOutlinePolicy
 import com.tosin.docprocessor.domain.document.ParseDiagnostic
+import com.tosin.docprocessor.domain.document.ParseResult
 import com.tosin.docprocessor.domain.document.model.ParsedDocument
 import com.tosin.docprocessor.domain.editor.DocumentSelection
-import com.tosin.docprocessor.domain.editor.EditHistory
+import com.tosin.docprocessor.domain.editor.RichDocumentStore
+import com.tosin.docprocessor.domain.editor.RichSelectionProjection
+import com.tosin.docprocessor.domain.document.model.DocumentRange
+import com.tosin.docprocessor.domain.editor.DocumentTransaction
+import com.tosin.docprocessor.domain.editor.DocumentEditResult
+import com.tosin.docprocessor.data.parser.internal.models.TextSpan
+import com.tosin.docprocessor.data.parser.common.LegacyElementAdapter
 import com.tosin.docprocessor.domain.formatting.CharacterFormat
 import com.tosin.docprocessor.domain.model.DocumentData
 import com.tosin.docprocessor.domain.model.DocumentElement
@@ -52,11 +63,130 @@ class EditorSession(
 ) {
     internal val documentElementsState = mutableStateOf<List<DocumentElement>>(emptyList())
 
-    var documentElements: List<DocumentElement>
+    /**
+     * Read-only compatibility projection of [richDocumentStore]'s document.
+     * The only writer is [refreshProjectionFromRich]; commands must mutate the
+     * rich model rather than assigning flat elements (P5-T05/P5-T10).
+     */
+    val documentElements: List<DocumentElement>
         get() = documentElementsState.value
-        internal set(value) {
-            documentElementsState.value = value
+
+    /** View-only field-code mode applied while rebuilding the projection. */
+    internal var showFieldCodesInProjection: Boolean = false
+
+    private val projectionAdapter = LegacyElementAdapter()
+
+    /** Rebuilds the flat compatibility view from the rich authority. */
+    internal fun refreshProjectionFromRich() {
+        documentElementsState.value =
+            projectionAdapter.adapt(richDocumentStore.document, showFieldCodesInProjection)
+    }
+
+    /**
+     * Applies [elements] to the rich authority through the single migration
+     * adapter and recomputes the projection. This is the only production
+     * mutation entry point that may consume flat `DocumentElement`s while the
+     * command migration is in progress.
+     */
+    internal fun commitProjectedTransform(
+        label: String,
+        elements: List<DocumentElement>,
+        refreshOutline: Boolean = false,
+        metadata: (ParsedDocument) -> ParsedDocument = { it }
+    ): Boolean {
+        if (elements === documentElements) return false
+        commitProjectedElementDiff(label, elements, refreshOutline, metadata)
+            ?.let { return it }
+        return commitRichTransform(label, refreshOutline = refreshOutline) { source ->
+            metadata(projectionAdapterGateway(elements, source))
         }
+    }
+
+    /**
+     * Surgical variant of [commitProjectedTransform] (P5-T05): when [elements]
+     * differs from the current projection only by in-place edits to
+     * top-level, diff-convertible blocks, each changed element is converted
+     * with the same rules as the migration adapter and installed on its rich
+     * block by [StableNodeId] — leaving untouched blocks' rich representation
+     * (list structure, inline payloads, anchors) intact instead of rebuilding
+     * the whole block list from the flat projection.
+     *
+     * Returns null when the diff is not surgically expressible — size/order
+     * changes, non-convertible elements (sections, header/footers, notes,
+     * drawings, suppressed entries), edits inside nested blocks (list items,
+     * table cells, revisions), or ODT documents whose paragraphs carry
+     * master-page stamping — in which case the caller falls back to the
+     * whole-list adapt.
+     */
+    private fun commitProjectedElementDiff(
+        label: String,
+        elements: List<DocumentElement>,
+        refreshOutline: Boolean,
+        metadata: (ParsedDocument) -> ParsedDocument
+    ): Boolean? {
+        val current = documentElements
+        if (elements.size != current.size) return null
+        val source = richDocumentStore.document
+        if (source.sourceFormat ==
+            com.tosin.docprocessor.domain.document.model.SourceFormat.ODT
+        ) return null
+
+        // Positional id check: any insert/delete/reorder shows up as an id
+        // mismatch and falls back to the whole-list adapt.
+        val changed = mutableListOf<Pair<Int, DocumentElement>>()
+        for (index in elements.indices) {
+            val next = elements[index]
+            val prev = current[index]
+            if (next === prev || next == prev) continue
+            if (next.id != prev.id) return null
+            if (!exportAdapter.isDiffConvertible(next)) return null
+            changed += index to next
+        }
+
+        // Every changed element must resolve to a top-level rich block;
+        // nested targets (list items, table cells, revision children) keep
+        // the whole-list path so container semantics are preserved.
+        val doc = source
+        val imageOrdinals = IntArray(elements.size)
+        var imageCount = 0
+        for (index in elements.indices) {
+            imageOrdinals[index] = imageCount
+            if (elements[index] is DocumentElement.Image) imageCount++
+        }
+        val targets = changed.map { (index, element) ->
+            val location = RichDocumentTraversal.find(
+                doc, StableNodeId(element.id), includeStories = false
+            ) ?: return null
+            if (location.depth != 0) return null
+            Triple(location.id, element, imageOrdinals[index])
+        }
+        if (targets.isEmpty()) {
+            // Content-equal rebuild (e.g. label re-render): only [metadata]
+            // can change the document.
+            return commitRichTransform(label, refreshOutline = refreshOutline) {
+                metadata(it)
+            }
+        }
+
+        return commitRichTransform(label, refreshOutline = refreshOutline) { base ->
+            var updated = base
+            val resources = base.resources.toMutableMap()
+            targets.forEach { (id, element, imageOrdinal) ->
+                val block = exportAdapter.diffBlock(element, base, imageOrdinal, resources)
+                    ?: return@forEach
+                updated = RichDocumentTraversal.update(
+                    updated, id, includeStories = false
+                ) { block } ?: updated
+            }
+            updated = updated.copy(resources = resources)
+            metadata(updated)
+        }
+    }
+
+    private fun projectionAdapterGateway(
+        elements: List<DocumentElement>,
+        source: ParsedDocument
+    ): ParsedDocument = exportAdapter.adapt(elements, source)
 
     internal val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -80,12 +210,172 @@ class EditorSession(
 
     internal var currentUri: Uri? = null
     val currentDocumentUri = MutableStateFlow<Uri?>(null)
-    internal var parsedDocument: ParsedDocument = ParsedDocument()
 
-    // Undo/redo history (WF-C19–C21). Snapshots are the pre-mutation
-    // documentElements lists recorded by [applyMutation]; cleared whenever a
-    // different document is loaded.
-    internal val editHistory = EditHistory()
+    /** Rich-document authority for transaction-based editing. The flat
+     * projection is a derived compatibility view. */
+    internal val richDocumentStore = RichDocumentStore()
+
+    /** Always the rich authority; there is no independent flat document. */
+    val parsedDocument: ParsedDocument
+        get() = richDocumentStore.document
+
+    internal fun replaceRichDocument(document: ParsedDocument) {
+        richDocumentStore.replace(document)
+        refreshProjectionFromRich()
+    }
+
+    internal fun synchronizeRichDocument(document: ParsedDocument) {
+        richDocumentStore.synchronize(document)
+        refreshProjectionFromRich()
+    }
+
+    /** Applies settings/style-only rich metadata through the normal history path. */
+    internal fun updateRichDocument(label: String, transform: (ParsedDocument) -> ParsedDocument): Boolean =
+        commitRichTransform(label, refreshOutline = true, transform = transform)
+
+    internal fun applyHistoryResult() {
+        refreshProjectionFromRich()
+        restoreSelectionFromRichStore()
+        refreshHistoryFlags()
+        refreshCharacterFormatState()
+        refreshListFormatState()
+        refreshParagraphFormatState()
+    }
+
+    /**
+     * Rich model range mirroring the flat [EditorUiState.activeSelection]
+     * (P4-T12). Transactions record this as `selectionBefore` so undo restores
+     * the selection the user actually had, not a stale store value. Falls back
+     * to the store's last committed range when the flat selection cannot be
+     * projected (e.g. selection inside a nested container).
+     */
+    internal fun richSelectionRange(): DocumentRange? =
+        RichSelectionProjection.fromFlatSelection(
+            richDocumentStore.document, _uiState.value.activeSelection
+        ) ?: richDocumentStore.selectionState.range
+
+    /**
+     * Publishes the rich store's restored selection (undo/redo, P4-T12) to the
+     * flat selection state the native hosts and overlays render. Collapsed
+     * ranges also arm the pending-focus caret so the correct element receives
+     * focus after remount.
+     */
+    private fun restoreSelectionFromRichStore() {
+        val restored = richDocumentStore.selectionState.range
+            ?.let { RichSelectionProjection.toFlatSelection(richDocumentStore.document, it) }
+        val current = _uiState.value
+        if (current.activeSelection == restored) return
+        val caret = (restored as? DocumentSelection.Range)?.takeIf { it.collapsed }
+        _uiState.value = current.copy(
+            activeSelection = restored,
+            activeEditingElementId = restored?.elementId ?: current.activeEditingElementId,
+            pendingFocusElementId = caret?.elementId,
+            pendingFocusOffset = caret?.end ?: 0
+        )
+    }
+
+    internal fun richDocumentForExport(): com.tosin.docprocessor.domain.document.model.ParsedDocument =
+        richDocumentStore.document
+
+    /**
+     * Resolves the rich authority for a parse result. Parsers that only
+     * produced the flat compatibility projection (no rich blocks) are adapted
+     * once at the open boundary so the store always holds a rich document.
+     */
+    internal fun richDocumentForParseResult(result: ParseResult): ParsedDocument =
+        if (result.document.blocks.isEmpty() && result.content.isNotEmpty()) {
+            exportAdapter.adapt(result.content, result.document)
+        } else {
+            result.document
+        }
+
+    private var selectionCatalogCache: Pair<List<DocumentElement>, com.tosin.docprocessor.domain.editor.SelectionCatalog>? =
+        null
+
+    /**
+     * Ordered selectable-surface catalog for cross-element gestures (P2-T07).
+     * Cached on the projected element list instance; rebuilt only when the
+     * projection changes.
+     */
+    internal fun selectionCatalog(): com.tosin.docprocessor.domain.editor.SelectionCatalog {
+        val elements = documentElements
+        selectionCatalogCache?.let { (cachedElements, catalog) ->
+            if (cachedElements === elements) return catalog
+        }
+        val catalog = com.tosin.docprocessor.domain.editor.SelectionCatalog.fromElements(elements)
+        selectionCatalogCache = elements to catalog
+        return catalog
+    }
+
+    internal fun commitRichTransaction(transaction: DocumentTransaction): DocumentEditResult =
+        richDocumentStore.commit(transaction).also { result ->
+            if (result is DocumentEditResult.Success) {
+                refreshProjectionFromRich()
+                refreshHistoryFlags()
+                refreshCharacterFormatState()
+                refreshListFormatState()
+                refreshParagraphFormatState()
+                syncDocumentState(hasUnsavedChanges = true, refreshOutline = true)
+                onMutation?.invoke(true)
+            }
+        }
+
+    internal fun commitRichTransform(
+        label: String,
+        refreshOutline: Boolean = false,
+        transform: (ParsedDocument) -> ParsedDocument
+    ): Boolean {
+        val current = richDocumentStore.document
+        val updated = transform(current)
+        if (updated == current) return false
+        val result = richDocumentStore.replaceWithHistory(updated, label)
+        if (result !is DocumentEditResult.Success) return false
+        refreshProjectionFromRich()
+        refreshHistoryFlags()
+        refreshCharacterFormatState()
+        refreshListFormatState()
+        refreshParagraphFormatState()
+        syncDocumentState(hasUnsavedChanges = true, refreshOutline = refreshOutline)
+        onMutation?.invoke(refreshOutline)
+        return true
+    }
+
+    private val legacyInlineProjection = LegacyInlineProjection()
+
+    /**
+     * Applies flat [TextSpan]-list edits to the rich paragraph/heading blocks
+     * addressed by [updates]' keys (flat element ids are the rich
+     * [StableNodeId]s). Each entry replaces the block's inlines with the
+     * [LegacyInlineProjection] rendering of its spans — the same conversion
+     * the migration adapter performs — without round-tripping untouched
+     * elements (P5-T05). Ids that do not resolve to an editable block are
+     * ignored, matching the adapter's richBlock/exportSuppressed behaviour.
+     */
+    internal fun commitRichSpanUpdates(
+        label: String,
+        updates: Map<String, List<TextSpan>>,
+        refreshOutline: Boolean = false
+    ): Boolean {
+        if (updates.isEmpty()) return false
+        val inlinesById = updates.mapValues { (_, spans) ->
+            spans.flatMap(legacyInlineProjection::inline)
+        }
+        return commitRichTransform(label, refreshOutline = refreshOutline) { document ->
+            inlinesById.entries.fold(document) { doc, (elementId, inlines) ->
+                RichDocumentTraversal.update(
+                    doc,
+                    StableNodeId(elementId),
+                    includeStories = false
+                ) { block ->
+                    when (block) {
+                        is BlockNode.Paragraph -> block.copy(inlines = inlines)
+                        is BlockNode.Heading -> block.copy(inlines = inlines)
+                        else -> null
+                    }
+                } ?: doc
+            }
+        }
+    }
 
     // Latest print pagination result, reported by PrintLayout (WF-C12 page selection).
     internal var printPages: List<PageModel> = emptyList()
@@ -113,7 +403,6 @@ class EditorSession(
 
     private val autosave = SessionAutosave(
         session = this,
-        exportAdapter = exportAdapter,
         draftRepository = draftRepository
     )
 
@@ -153,43 +442,9 @@ class EditorSession(
     internal fun canEditBlocks(): Boolean =
         _uiState.value.editorMode == EditorMode.EDIT && !_uiState.value.isReadOnly
 
-    /**
-     * Single content-mutation funnel (WF-C19–C21): snapshots the current
-     * elements into [editHistory], applies [newElements] and syncs derived
-     * state (autosave included).
-     */
-    internal fun applyMutation(
-        newElements: List<DocumentElement>,
-        label: String,
-        coalesceKey: String? = null,
-        refreshOutline: Boolean = false
-    ) {
-        if (newElements == documentElements) return
-        editHistory.recordBefore(documentElements, label, coalesceKey)
-        _editIndex.value = firstChangedIndex(documentElements, newElements)
-        documentElements = newElements
-        refreshHistoryFlags()
-        refreshCharacterFormatState()
-        refreshListFormatState()
-        refreshParagraphFormatState()
-        syncDocumentState(hasUnsavedChanges = true, refreshOutline = refreshOutline)
-        onMutation?.invoke(refreshOutline)
-    }
-
-    private fun firstChangedIndex(
-        before: List<DocumentElement>,
-        after: List<DocumentElement>
-    ): Int? {
-        if (before.size != after.size) return null
-        for (index in before.indices) {
-            if (before[index] != after[index]) return index
-        }
-        return null
-    }
-
     internal fun refreshHistoryFlags() {
-        val canUndo = editHistory.canUndo
-        val canRedo = editHistory.canRedo
+        val canUndo = richDocumentStore.history.canUndo
+        val canRedo = richDocumentStore.history.canRedo
         if (_uiState.value.canUndo != canUndo || _uiState.value.canRedo != canRedo) {
             _uiState.value = _uiState.value.copy(canUndo = canUndo, canRedo = canRedo)
         }
@@ -284,19 +539,14 @@ class EditorSession(
         )
     }
 
-    /** Rebuilds displayed elements for view-only changes without an undo step. */
-    internal fun setDisplayedElements(elements: List<DocumentElement>) {
-        documentElements = elements
+    /** Rebuilds displayed elements after a view-only change without an undo step. */
+    internal fun setShowFieldCodes(show: Boolean) {
+        if (showFieldCodesInProjection == show) return
+        showFieldCodesInProjection = show
+        refreshProjectionFromRich()
         refreshHistoryFlags(); refreshCharacterFormatState(); refreshListFormatState()
         refreshParagraphFormatState()
         syncDocumentState(hasUnsavedChanges = _uiState.value.hasUnsavedChanges)
-    }
-
-    /** Restores an undo/redo snapshot without recording a new history entry. */
-    internal fun restoreHistorySnapshot(elements: List<DocumentElement>) {
-        documentElements = elements
-        clearEditTransientState(); refreshHistoryFlags()
-        refreshListFormatState(); syncDocumentState(hasUnsavedChanges = true, refreshOutline = true)
     }
 
     internal fun syncDocumentState(

@@ -1,6 +1,6 @@
 package com.tosin.docprocessor.ui.editor.layouts.print
 
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -178,7 +178,7 @@ internal fun positionedEditorModifier(
     return modifier
         .offset { IntOffset(xOffsetPx.roundToInt(), yOffsetPx.roundToInt()) }
         .width(with(density) { widthPx.toDp() })
-        .heightIn(min = with(density) { heightPx.toDp() })
+        .height(with(density) { heightPx.toDp() })
 }
 
 /** Converts a collapsed/non-collapsed field selection into a document selection. */

@@ -12,8 +12,7 @@
     "Heading1",
     "Heading2",
     "Heading3",
-    "Normal",
-    "TableGrid"
+    "Normal"
   ],
   "diagnostics": ["INFO|-|w:tbl"],
   "textHash": "12f2fdf9fea5800ab5346cf922adac06d313dfa60c8d3da27523ee212d9bc2e1",

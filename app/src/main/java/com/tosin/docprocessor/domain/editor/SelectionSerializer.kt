@@ -19,6 +19,12 @@ import com.tosin.docprocessor.domain.model.DocumentElement
  */
 object SelectionSerializer {
 
+    /** Rich cell slice inside a serialized table block. */
+    data class TableCell(
+        val paragraphs: List<List<TextSpan>> = emptyList(),
+        val text: String = ""
+    )
+
     /** Styled slice of one element covered by the selection. */
     data class Block(
         val elementId: String,
@@ -28,7 +34,9 @@ object SelectionSerializer {
         /** Plain text for non-span blocks (headings). */
         val text: String,
         /** Heading level for `<hN>` emission; 0 → `<p>`. */
-        val headingLevel: Int = 0
+        val headingLevel: Int = 0,
+        /** Rich table rows/cells when [kind] is [DocumentSelection.Kind.TABLE]. */
+        val tableRows: List<List<TableCell>>? = null
     ) {
         val plainText: String get() = spans?.let(TextSpanPolicy::text) ?: text
     }
@@ -79,9 +87,13 @@ object SelectionSerializer {
 
         val plainText = blocks.joinToString("\n") { it.plainText }
         val body = blocks.joinToString("") { block ->
-            val inner = block.spans?.let(HtmlSpanSerializer::spansToHtml)
-                ?: HtmlSpanSerializer.escape(block.text)
-            HtmlSpanSerializer.blockToHtml(inner, block.headingLevel)
+            if (block.tableRows != null) {
+                tableToHtml(block.tableRows)
+            } else {
+                val inner = block.spans?.let(HtmlSpanSerializer::spansToHtml)
+                    ?: HtmlSpanSerializer.escape(block.text)
+                HtmlSpanSerializer.blockToHtml(inner, block.headingLevel)
+            }
         }
         val html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>$body</body></html>"
         return ClipboardPayload(plainText = plainText, html = html, blocks = blocks)
@@ -124,6 +136,49 @@ object SelectionSerializer {
                 )
             }
 
+            is DocumentElement.Table -> {
+                val tableText = element.rows.joinToString("\n") { row ->
+                    row.joinToString("\t")
+                }
+                val tableRows = if (element.richRows.isNotEmpty()) {
+                    element.richRows.map { row ->
+                        row.map { cell ->
+                            val paragraphs = listOf(cell.spans)
+                            val cellText = TextSpanPolicy.text(cell.spans)
+                            TableCell(paragraphs = paragraphs, text = cellText)
+                        }
+                    }
+                } else {
+                    element.rows.map { row ->
+                        row.map { cellText ->
+                            TableCell(
+                                paragraphs = listOf(listOf(TextSpan(cellText))),
+                                text = cellText
+                            )
+                        }
+                    }
+                }
+                Block(
+                    elementId = element.id,
+                    kind = DocumentSelection.Kind.TABLE,
+                    spans = null,
+                    text = tableText,
+                    tableRows = tableRows
+                )
+            }
+
+            is DocumentElement.Image,
+            is DocumentElement.Drawing,
+            is DocumentElement.EmbeddedObject -> {
+                val placeholder = placeholderTextFor(element) ?: return null
+                Block(
+                    elementId = element.id,
+                    kind = DocumentSelection.Kind.OBJECT,
+                    spans = null,
+                    text = placeholder
+                )
+            }
+
             else -> {
                 // Non-text elements reached via multi-block selections
                 // contribute a placeholder line.
@@ -136,6 +191,23 @@ object SelectionSerializer {
                 )
             }
         }
+    }
+
+    private fun tableToHtml(rows: List<List<TableCell>>): String {
+        val rowsHtml = rows.joinToString("") { row ->
+            val cellsHtml = row.joinToString("") { cell ->
+                val inner = if (cell.paragraphs.isNotEmpty()) {
+                    cell.paragraphs.joinToString("") { spans ->
+                        HtmlSpanSerializer.blockToHtml(HtmlSpanSerializer.spansToHtml(spans), 0)
+                    }
+                } else {
+                    HtmlSpanSerializer.escape(cell.text)
+                }
+                "<td>$inner</td>"
+            }
+            "<tr>$cellsHtml</tr>"
+        }
+        return "<table><tbody>$rowsHtml</tbody></table>"
     }
 
     /** Extracts spans covering [start, end) content offsets. */

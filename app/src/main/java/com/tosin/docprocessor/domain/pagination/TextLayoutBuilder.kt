@@ -47,8 +47,26 @@ internal class TextLayoutBuilder(
         val visibleSpans = spans.filter {
             HiddenTextPolicy.occupiesLayout(it.isHidden, showHiddenText)
         }
+        val paint = paintSupport.createBasePaint(baseSizePt, isDarkMode)
+        paintSupport.applyLetterSpacing(paint, letterSpacingPt)
+        val maxFontSizePt = visibleSpans
+            .mapNotNull { it.fontSize?.toFloat()?.let(FontSizePolicy::sanitizePoints) }
+            .maxOrNull()
+            ?.coerceAtLeast(baseSizePt)
+            ?: baseSizePt
+        val lineHeightPt = flowResolver.effectiveLineHeightPt(
+            spacing = style.spacing,
+            baseFontSizePt = baseSizePt,
+            maxFontSizePt = maxFontSizePt
+        )
+        // Print drop cap: pull the first grapheme cluster out of the flow and
+        // lay the first N lines at the reduced width beside the cap.
+        val dropCap = style.dropCap?.takeIf { it.lines > 0 }?.let { spec ->
+            DropCapTextPolicy.extract(visibleSpans)?.let { extracted -> spec to extracted }
+        }
+        val contentSpans = dropCap?.second?.spans ?: visibleSpans
         val text = SpannableTextBuilder.build(
-            spans = visibleSpans,
+            spans = contentSpans,
             baseSizePt = baseSizePt,
             fontResolver = fontResolver,
             tokens = paintSupport.tokens(isDarkMode),
@@ -75,18 +93,40 @@ internal class TextLayoutBuilder(
             }
         }
 
-        val paint = paintSupport.createBasePaint(baseSizePt, isDarkMode)
-        paintSupport.applyLetterSpacing(paint, letterSpacingPt)
-        val maxFontSizePt = visibleSpans
-            .mapNotNull { it.fontSize?.toFloat()?.let(FontSizePolicy::sanitizePoints) }
-            .maxOrNull()
-            ?.coerceAtLeast(baseSizePt)
-            ?: baseSizePt
-        val lineHeightPt = flowResolver.effectiveLineHeightPt(
-            spacing = style.spacing,
-            baseFontSizePt = baseSizePt,
-            maxFontSizePt = maxFontSizePt
-        )
+        dropCap?.let { (spec, extracted) ->
+            (text as? android.text.Spannable)?.let { spannable ->
+                val source = extracted.source
+                val capFontPt = (lineHeightPt * spec.lines / CAP_HEIGHT_RATIO)
+                    .coerceIn(baseSizePt, MAX_DROP_CAP_FONT_SIZE_PT)
+                val capPaint = paintSupport.createPlainTextPaint(
+                    fontSize = capFontPt,
+                    isBold = source.isBold,
+                    isItalic = source.isItalic,
+                    fontFamily = source.fontFamily ?: source.fontHAnsi,
+                    isDarkMode = isDarkMode
+                )
+                val distancePx = unitConverter.ptToPx((spec.distancePoints ?: 0.0).toFloat())
+                val authoredWidthPx = spec.lengthPoints
+                    ?.let { unitConverter.ptToPx(it.toFloat()) }
+                    ?: 0f
+                val glyphWidthPx = capPaint.measureText(extracted.glyph)
+                val marginPx = (maxOf(glyphWidthPx, authoredWidthPx) + distancePx)
+                    .toInt().coerceAtLeast(1)
+                spannable.setSpan(
+                    DropCapLayoutSpan(
+                        glyph = extracted.glyph,
+                        paint = capPaint,
+                        marginPx = marginPx,
+                        lineCount = spec.lines,
+                        rtl = style.direction == com.tosin.docprocessor.domain.formatting.BidiPolicy.TextDirection.RTL
+                    ),
+                    0,
+                    spannable.length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }
+
         val lineSpacing = paintSupport.lineSpacingFor(lineHeightPt, maxFontSizePt)
 
         // P-06: paragraph direction (`w:bidi`/ODF/HTML dir) mirrors START/END
@@ -98,7 +138,9 @@ internal class TextLayoutBuilder(
         val visualAlignment = com.tosin.docprocessor.domain.formatting.BidiPolicy
             .visualAlignment(style.alignment, direction)
 
-        val firstLineIndentPx =
+        // A drop cap starts at the paragraph's left edge; the cap column owns
+        // the first-line indent region (Word behaves the same way).
+        val firstLineIndentPx = if (dropCap != null) 0 else
             unitConverter.ptToPx(indentation.firstLinePt - indentation.hangingPt).toInt()
         val restLineIndentPx = unitConverter.ptToPx(indentation.hangingPt).toInt()
 
@@ -180,6 +222,10 @@ internal class TextLayoutBuilder(
 
     companion object {
         const val DEFAULT_FONT_SIZE_PT = 11f
+
+        /** Typical cap height as a fraction of the em size (sans/serif average). */
+        private const val CAP_HEIGHT_RATIO = 0.70f
+        private const val MAX_DROP_CAP_FONT_SIZE_PT = 240f
     }
 }
 

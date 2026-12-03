@@ -40,6 +40,8 @@ fun ActivePrintElementEditor(
     onSelectAllConsumed: () -> Unit = {},
     onPendingFocusConsumed: () -> Unit = {},
     activeSelection: DocumentSelection? = null,
+    selectionOffsetBase: Int = positionedElement.charStart,
+    markerLabel: String? = (positionedElement.element as? DocumentElement.Paragraph)?.listLabel,
     modifier: Modifier = Modifier
 ) {
     when (val element = positionedElement.element) {
@@ -62,6 +64,8 @@ fun ActivePrintElementEditor(
                 onSelectAllConsumed = onSelectAllConsumed,
                 onPendingFocusConsumed = onPendingFocusConsumed,
                 activeSelection = activeSelection,
+                selectionOffsetBase = selectionOffsetBase,
+                markerLabel = markerLabel,
                 modifier = modifier
             )
         }

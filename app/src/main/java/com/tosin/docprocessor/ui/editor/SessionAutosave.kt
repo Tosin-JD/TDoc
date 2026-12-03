@@ -1,7 +1,6 @@
 package com.tosin.docprocessor.ui.editor
 
 import com.tosin.docprocessor.data.draft.DraftRepository
-import com.tosin.docprocessor.data.writer.common.LegacyDocumentExportAdapter
 import com.tosin.docprocessor.domain.editor.AutosaveCoordinator
 import com.tosin.docprocessor.domain.editor.AutosavePolicy
 import kotlinx.coroutines.CoroutineScope
@@ -15,7 +14,6 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal class SessionAutosave(
     private val session: EditorSession,
-    private val exportAdapter: LegacyDocumentExportAdapter,
     private val draftRepository: DraftRepository
 ) {
     // The debounce is a var so tests can shorten it; production always uses
@@ -82,7 +80,7 @@ internal class SessionAutosave(
         if (!inFlight.compareAndSet(false, true)) return
         try {
             setAutosaveStatus(AutosavePolicy.AutosaveStatus.SAVING)
-            val document = exportAdapter.adapt(session.documentElements, session.parsedDocument)
+            val document = session.richDocumentForExport()
             draftRepository.saveDraft(key, document)
             val savedAt = System.currentTimeMillis()
             lastAutosaveAt = savedAt

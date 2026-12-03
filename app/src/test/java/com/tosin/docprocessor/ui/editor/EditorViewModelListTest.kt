@@ -53,6 +53,7 @@ class EditorViewModelListTest {
         selection: DocumentSelection? = null
     ) {
         setField(viewModel, "documentElements", elements)
+        viewModel.session.replaceRichDocument(LegacyDocumentExportAdapter().adapt(elements))
         @Suppress("UNCHECKED_CAST")
         val flow = declaredField(viewModel, "_uiState").get(viewModel) as MutableStateFlow<EditorUiState>
         flow.value = flow.value.copy(

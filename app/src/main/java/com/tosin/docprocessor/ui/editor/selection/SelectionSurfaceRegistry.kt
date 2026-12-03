@@ -13,6 +13,7 @@ import com.tosin.docprocessor.domain.editor.SelectionAnchor
 import com.tosin.docprocessor.domain.editor.SelectionPoint
 import com.tosin.docprocessor.domain.editor.SelectionRect
 import com.tosin.docprocessor.domain.editor.TextHit
+import com.tosin.docprocessor.domain.layout.LayoutFragment
 
 /**
  * UI-side adapter between Compose text fields and the pure
@@ -66,7 +67,14 @@ class SelectionSurfaceRegistry {
     }
 
     private val records = LinkedHashMap<String, Record>()
+    private var layoutFragmentsProvider: () -> List<LayoutFragment> = { emptyList() }
     private val _version = mutableStateOf(0)
+
+    /** Supplies layout-derived fragments for uncomposed/offscreen pages. */
+    fun setLayoutFragmentsProvider(provider: () -> List<LayoutFragment>) {
+        layoutFragmentsProvider = provider
+        bumpVersion()
+    }
 
     /** Incremented whenever geometry changes so overlays can recompose. */
     val version: State<Int> get() = _version
@@ -89,6 +97,22 @@ class SelectionSurfaceRegistry {
         offsetBase: Int = 0
     ) {
         val existing = records[surfaceKey]
+        // Registration happens from layout/positioning callbacks. Bumping the
+        // version unconditionally would invalidate composition from inside the
+        // layout phase and re-enter it forever, so identical reports are no-ops.
+        if (existing != null &&
+            existing.elementId == elementId &&
+            existing.elementIndex == elementIndex &&
+            existing.kind == kind &&
+            existing.layout contentMatches layout &&
+            existing.fieldLength == fieldLength &&
+            existing.fieldOffsetStart == fieldOffsetStart &&
+            existing.contentStart == contentStart &&
+            existing.contentEnd == contentEnd &&
+            existing.offsetBase == offsetBase
+        ) {
+            return
+        }
         records[surfaceKey] = Record(
             surfaceKey = surfaceKey,
             elementId = elementId,
@@ -107,7 +131,11 @@ class SelectionSurfaceRegistry {
 
     /** Updates the root bounds of a surface registered earlier. */
     fun registerBounds(surfaceKey: String, bounds: SelectionRect) {
-        records[surfaceKey]?.bounds = bounds
+        val record = records[surfaceKey] ?: return
+        // Sub-pixel jitter between measure passes must not invalidate
+        // composition, or the surface would keep re-registering itself.
+        if (record.bounds.approximatelyEquals(bounds)) return
+        record.bounds = bounds
         bumpVersion()
     }
 
@@ -127,6 +155,18 @@ class SelectionSurfaceRegistry {
         offsetBase: Int
     ) {
         val existing = records[surfaceKey]
+        if (existing != null &&
+            existing.elementId == elementId &&
+            existing.elementIndex == elementIndex &&
+            existing.kind == kind &&
+            existing.bounds.approximatelyEquals(bounds) &&
+            existing.fieldLength == fieldLength &&
+            existing.contentStart == contentStart &&
+            existing.contentEnd == contentEnd &&
+            existing.offsetBase == offsetBase
+        ) {
+            return
+        }
         records[surfaceKey] = Record(
             surfaceKey = surfaceKey,
             elementId = elementId,
@@ -147,7 +187,47 @@ class SelectionSurfaceRegistry {
         if (records.remove(surfaceKey) != null) bumpVersion()
     }
 
-    fun snapshot(): List<SelectableSurface> = records.values.map { it.toSurface() }
+    fun snapshot(): List<SelectableSurface> {
+        val liveSurfaces = records.values.map { it.toSurface() }
+        val liveKeys = liveSurfaces.mapTo(HashSet()) { "${it.elementId}:${it.contentStart}:${it.contentEnd}" }
+        val layoutSurfaces = layoutFragmentsProvider().mapIndexedNotNull { index, fragment ->
+            val start = fragment.modelStart.utf16Offset
+            val end = fragment.modelEnd.utf16Offset
+            val key = "${fragment.blockId}:$start:$end"
+            if (key in liveKeys) return@mapIndexedNotNull null
+            val width = (fragment.bounds.right - fragment.bounds.left).coerceAtLeast(0f)
+            val height = (fragment.bounds.bottom - fragment.bounds.top).coerceAtLeast(0f)
+            val length = (end - start).coerceAtLeast(0)
+            SelectableSurface(
+                surfaceKey = "layout:${fragment.pageIndex}:${fragment.blockId}:$start",
+                elementId = fragment.blockId,
+                elementIndex = index,
+                kind = DocumentSelection.Kind.PARAGRAPH_TEXT,
+                bounds = SelectionRect(
+                    left = fragment.bounds.left,
+                    top = fragment.bounds.top,
+                    right = fragment.bounds.right,
+                    bottom = fragment.bounds.bottom
+                ),
+                lines = listOf(
+                    LineBox(
+                        start = 0,
+                        end = length,
+                        top = 0f,
+                        bottom = height,
+                        left = 0f,
+                        right = width
+                    )
+                ),
+                fieldLength = length,
+                fieldOffsetStart = 0,
+                contentStart = start,
+                contentEnd = end,
+                offsetBase = start
+            )
+        }
+        return liveSurfaces + layoutSurfaces
+    }
 
     /** Resolves a point using Compose glyph geometry when a layout is available. */
     fun hitTest(point: SelectionPoint): TextHit? {
@@ -198,6 +278,36 @@ class SelectionSurfaceRegistry {
 
     fun anchorFrom(elementId: String, offset: Int, surfaceKey: String? = null): SelectionAnchor? =
         TextFlowSelectionPolicy.anchorFrom(snapshot(), elementId, offset, surfaceKey)
+}
+
+/**
+ * Text layout equality that survives re-measurement.
+ *
+ * A `TextLayoutResult` is a fresh object on every measure pass, so identity
+ * comparison would make every re-measure look like a change and re-invalidate
+ * composition in a loop. What hit-testing actually depends on is the text, the
+ * measured size and the line breaks.
+ */
+/** Sub-pixel tolerance for geometry equality. */
+private fun SelectionRect.approximatelyEquals(other: SelectionRect): Boolean =
+    kotlin.math.abs(left - other.left) < 0.5f &&
+        kotlin.math.abs(top - other.top) < 0.5f &&
+        kotlin.math.abs(right - other.right) < 0.5f &&
+        kotlin.math.abs(bottom - other.bottom) < 0.5f
+
+private infix fun TextLayoutResult?.contentMatches(other: TextLayoutResult?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (lineCount != other.lineCount) return false
+    if (size != other.size) return false
+    if (layoutInput.text.length != other.layoutInput.text.length) return false
+    if (layoutInput.text != other.layoutInput.text) return false
+    for (line in 0 until lineCount) {
+        if (getLineStart(line) != other.getLineStart(line)) return false
+        if (getLineEnd(line) != other.getLineEnd(line)) return false
+        if (getLineTop(line) != other.getLineTop(line)) return false
+    }
+    return true
 }
 
 internal fun ComposeRect.toSelectionRect(): SelectionRect =

@@ -161,7 +161,7 @@ class PasteCommands(
         if (selection != null && selection.elementId == elementId && !selection.collapsed) {
             when (val result = SelectionDeletePolicy.delete(session.documentElements, selection)) {
                 is SelectionDeletePolicy.DeleteResult.Success -> {
-                    session.applyMutation(result.elements, "delete for paste", refreshOutline = true)
+                    session.commitProjectedTransform("delete for paste", result.elements, refreshOutline = true)
                     elementId = result.caretElementId
                     caretOffset = result.caretOffset
                 }
@@ -174,7 +174,7 @@ class PasteCommands(
 
         val result = PastePolicy.insertBlocks(session.documentElements, elementId, caretOffset, blocks)
             ?: return
-        session.applyMutation(result.elements, "paste", refreshOutline = true)
+        session.commitProjectedTransform("paste", result.elements, refreshOutline = true)
         focusCaretAt(result.caretElementId, result.caretOffset, result.caretKind)
     }
 

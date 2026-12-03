@@ -130,11 +130,8 @@ class EditorViewModel @Inject constructor(
     val pasteCommands = PasteCommands(session, clipboardGateway, editorPreferences)
     private val `documentElements$delegate` = session.documentElementsState
     private val _uiState: MutableStateFlow<EditorUiState> = session._uiState
-    var documentElements: List<DocumentElement>
-        get() = `documentElements$delegate`.value;
-        private set(value) {
-            `documentElements$delegate`.value = value
-        }
+    val documentElements: List<DocumentElement>
+        get() = `documentElements$delegate`.value
     val uiState: StateFlow<EditorUiState> = session.uiState
     val currentDocument: StateFlow<DocumentData?> = session.currentDocument
     val events = session.events
@@ -203,6 +200,17 @@ class EditorViewModel @Inject constructor(
         })
     val layoutPages: StateFlow<List<PageModel>> = layoutCoordinator.layoutPages
 
+    /** Rich layout fragments for the last live pagination pass (P4-T12/P5-T11). */
+    val layoutFragments: StateFlow<com.tosin.docprocessor.domain.layout.DocumentLayoutSnapshot?> =
+        layoutCoordinator.layoutFragments
+
+    /**
+     * Zero-based page holding the content the reader was on before the latest
+     * repagination (P4-T12). Print layout scrolls here so an edit above the
+     * viewport does not visually jump the reader to a different page.
+     */
+    val layoutAnchoredPage: StateFlow<Int> = layoutCoordinator.layoutAnchoredPage
+
     /** Index of the most recently edited block (TODO2 Phase 4). */
     val editIndex: StateFlow<Int?> = session.editIndex
     val selectionState: StateFlow<SelectionState> = session.uiState
@@ -258,9 +266,25 @@ class EditorViewModel @Inject constructor(
     fun applyParagraphStyle(entry: com.tosin.docprocessor.domain.editor.ParagraphStyleGalleryPolicy.Entry) =
         paragraphAndListFormat.applyParagraphStyle(entry)
 
-    fun saveParagraphStyle(entry: com.tosin.docprocessor.domain.editor.ParagraphStyleGalleryPolicy.Entry) =
+    fun saveParagraphStyle(entry: com.tosin.docprocessor.domain.editor.ParagraphStyleGalleryPolicy.Entry): String? =
         paragraphAndListFormat.saveParagraphStyle(entry)
+
     fun deleteParagraphStyle(id: String) = paragraphAndListFormat.deleteParagraphStyle(id)
+
+    fun validateParagraphStyleName(name: String, excludingId: String? = null): String? =
+        paragraphAndListFormat.validateParagraphStyleName(name, excludingId)
+
+    fun createParagraphStyleFromSelection(name: String): String? =
+        paragraphAndListFormat.createParagraphStyleFromSelection(name)
+
+    fun renameParagraphStyle(styleId: String, newName: String): String? =
+        paragraphAndListFormat.renameParagraphStyle(styleId, newName)
+
+    fun updateParagraphStyleFromSelection(styleId: String): Boolean =
+        paragraphAndListFormat.updateParagraphStyleFromSelection(styleId)
+
+    fun applyParagraphStyleById(styleId: String): Boolean =
+        paragraphAndListFormat.applyParagraphStyleById(styleId)
 
     fun clearParagraphStyle() = paragraphAndListFormat.clearParagraphStyle();
     fun applyListFormat(patch: com.tosin.docprocessor.domain.formatting.ListFormatPatch) =
@@ -293,6 +317,23 @@ class EditorViewModel @Inject constructor(
 
     fun applyCharacterStyle(entry: com.tosin.docprocessor.domain.formatting.CharacterStylePolicy.CharacterStyleEntry) =
         characterFormat.applyCharacterStyle(entry)
+
+    fun validateCharacterStyleName(name: String, excludingId: String? = null): String? =
+        characterFormat.validateCharacterStyleName(name, excludingId)
+
+    fun createCharacterStyleFromSelection(name: String): String? =
+        characterFormat.createCharacterStyleFromSelection(name)
+
+    fun updateCharacterStyleFromSelection(styleId: String): Boolean =
+        characterFormat.updateCharacterStyleFromSelection(styleId)
+
+    fun renameCharacterStyle(styleId: String, newName: String): String? =
+        characterFormat.renameCharacterStyle(styleId, newName)
+
+    fun deleteCharacterStyle(id: String) = characterFormat.deleteCharacterStyle(id)
+
+    fun applyCharacterStyleById(styleId: String): Boolean =
+        characterFormat.applyCharacterStyleById(styleId)
 
     fun insertTable(rowCount: Int = 2, columnCount: Int = 2, headerRow: Boolean = false) =
         table.insertTable(rowCount, columnCount, headerRow)
@@ -334,6 +375,12 @@ class EditorViewModel @Inject constructor(
     fun compareWithDocument(uri: Uri) = fileManipulation.compareWithDocument(uri)
     fun clearComparison() = fileManipulation.clearComparison();
     fun onPrintPageChanged(currentPage: Int, pageCount: Int) = printExport.onPrintPageChanged(currentPage, pageCount);
+
+    /** Accessibility page navigation: positive [delta] moves to later pages. */
+    fun scrollByPages(delta: Int) = layoutCoordinator.scrollByPages(delta)
+
+    /** Accessibility document navigation: first or last page. */
+    fun scrollToDocumentEdge(last: Boolean) = layoutCoordinator.scrollToDocumentEdge(last)
     fun toggleEditorMode() = editorUiCommands.toggleEditorMode()
     fun enterEditMode() = editorUiCommands.enterEditMode();
     fun saveEditsAndExitEditMode() = documentLifecycle.saveEditsAndExitEditMode();
@@ -366,8 +413,13 @@ class EditorViewModel @Inject constructor(
 
     fun setActiveEditingElement(elementId: String?) = selectionCommands.setActiveEditingElement(elementId);
     fun setActiveSelection(selection: DocumentSelection?) = selectionCommands.setActiveSelection(selection);
+    fun selectionCatalog() = session.selectionCatalog()
+    fun commitRichTransaction(transaction: com.tosin.docprocessor.domain.editor.DocumentTransaction) =
+        session.commitRichTransaction(transaction)
+
     fun focusCaretAt(elementId: String, contentOffset: Int, kind: DocumentSelection.Kind) =
         selectionCommands.focusCaretAt(elementId, contentOffset, kind)
+
     fun consumePendingFocus() = selectionCommands.consumePendingFocus()
     fun splitBlockAtCaret(elementId: String, caretOffset: Int) = textEdits.splitBlockAtCaret(elementId, caretOffset);
     fun mergeBlockBackward(elementId: String) = textEdits.mergeBlockBackward(elementId);
@@ -431,6 +483,12 @@ class EditorViewModel @Inject constructor(
     fun setPreferredPasteMode(mode: PasteMode) = pasteCommands.setPreferredPasteMode(mode)
     fun updateTableCell(tableId: String, row: Int, col: Int, newContent: AnnotatedString) =
         table.updateTableCell(tableId, row, col, newContent);
+
+    /** Moves the active table cell by a grid step (Tab / arrow-out). */
+    fun moveActiveTableCell(rowDelta: Int, columnDelta: Int) =
+        table.moveActiveTableCell(rowDelta, columnDelta);
+
+    fun clearActiveTableCell() = table.clearActiveTableCell();
 
     fun headerFooterStories(): List<HeaderFooterEditPolicy.StorySummary> = headerFooter.headerFooterStories();
     fun updateHeaderFooterSpans(key: HeaderFooterEditPolicy.StoryKey, newContent: AnnotatedString) =
@@ -592,15 +650,13 @@ class EditorViewModel @Inject constructor(
     fun editAnywayFromFinal() = diagnosticsAndSecurity.editAnywayFromFinal()
     fun setReadOnlyRecommendation(recommended: Boolean) = diagnosticsAndSecurity.setReadOnlyRecommendation(recommended);
     fun runDocumentInspection() = diagnosticsAndSecurity.runDocumentInspection();
-    private suspend fun writeDocumentToUri(uri: Uri, content: List<DocumentElement>): Boolean =
-        documentLifecycle.writeDocumentToUri(uri, content)
+    private suspend fun writeDocumentToUri(uri: Uri): Boolean =
+        documentLifecycle.writeDocumentToUri(uri)
 
     private suspend fun reportFidelityLosses(document: ParsedDocument, uri: Uri) =
         documentOpenFlow.reportFidelityLosses(document, uri);
 
     fun saveDocumentToUri(uri: Uri) = documentLifecycle.saveDocumentToUri(uri);
-    fun loadDocument(filePath: String) = documentLifecycle.loadDocument(filePath)
-    fun saveDocument() = documentLifecycle.saveDocument();
     fun onFileCreated(uri: Uri?, templateId: String? = null) = documentLifecycle.onFileCreated(uri, templateId);
     fun openRestoredDraft(result: ParseResult, uri: Uri?, fileName: String) =
         documentOpenFlow.openRestoredDraft(result, uri, fileName)

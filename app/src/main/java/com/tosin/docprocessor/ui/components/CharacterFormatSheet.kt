@@ -16,12 +16,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tosin.docprocessor.domain.document.model.style.UnderlineKind
+import com.tosin.docprocessor.domain.model.EditorMode
+import com.tosin.docprocessor.domain.style.StyleLibraryPolicy
 import com.tosin.docprocessor.domain.editor.FormatTriState
 import com.tosin.docprocessor.domain.formatting.CharacterFormat
 import com.tosin.docprocessor.ui.editor.EditorUiState
@@ -43,7 +44,8 @@ fun CharacterFormatSheet(
     onDismiss: () -> Unit
 ) {
     val format = uiState.characterFormat
-    val styles = remember { viewModel.characterStyleEntries() }
+    val styles = StyleLibraryPolicy.characterEntries(uiState.styleCatalogue)
+    val currentCharacterStyleId = format?.characterStyleId
     FormatSheetHost(onDismiss = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Row(
@@ -121,7 +123,20 @@ fun CharacterFormatSheet(
                 item { SectionLabel("Case") }
                 item { CaseSection(viewModel::changeCase) }
                 item { SectionLabel("Styles") }
-                item { CharacterStyleSection(styles, viewModel::applyCharacterStyle) }
+                item {
+                    StyleLibrarySection(
+                        kind = StyleLibraryPolicy.Kind.CHARACTER,
+                        entries = styles,
+                        currentStyleId = currentCharacterStyleId,
+                        canEdit = !uiState.isReadOnly && uiState.editorMode == EditorMode.EDIT,
+                        onApply = { viewModel.applyCharacterStyleById(it) },
+                        onCreateFromSelection = viewModel::createCharacterStyleFromSelection,
+                        onUpdateFromSelection = viewModel::updateCharacterStyleFromSelection,
+                        onRename = viewModel::renameCharacterStyle,
+                        onDelete = viewModel::deleteCharacterStyle,
+                        onValidateName = viewModel::validateCharacterStyleName
+                    )
+                }
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
