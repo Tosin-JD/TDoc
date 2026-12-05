@@ -7,8 +7,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.tosin.docprocessor.domain.document.model.StyleCatalogue
 import com.tosin.docprocessor.domain.model.DocumentElement
@@ -32,7 +35,15 @@ public fun SectionHeaderElementEditor(
     catalogue: StyleCatalogue? = null,
     typographyMode: TypographyMode = TypographyMode.MOBILE_REFLOW,
     textStyleMapper: DocumentTextStyleMapper = remember { DocumentTextStyleMapper() },
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /**
+     * TODO10B B.2: optional geometry reporting for document-level selection.
+     * [onTextLayout] mirrors the field's `onTextLayout` hook; [onTextBounds]
+     * reports the post-padding text-area bounds in root pixels, matching the
+     * [TextLayoutResult] coordinate space.
+     */
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onTextBounds: ((left: Float, top: Float, right: Float, bottom: Float) -> Unit)? = null
 ) {
     val isDarkMode = LocalAppIsDarkTheme.current
     // Level typography is only the fallback base: authored run sizes/bold
@@ -64,6 +75,7 @@ public fun SectionHeaderElementEditor(
         text = textModel.text,
         style = textModel.textStyle,
         textAlign = textModel.textAlign,
+        onTextLayout = { result -> onTextLayout?.invoke(result) },
         modifier = modifier
             .fillMaxWidth()
             .padding(
@@ -71,6 +83,18 @@ public fun SectionHeaderElementEditor(
                 end = textModel.indentEnd,
                 top = 4.dp + textModel.spaceBefore,
                 bottom = 4.dp + textModel.spaceAfter
+            )
+            .then(
+                if (onTextBounds != null) {
+                    Modifier.onGloballyPositioned { coordinates ->
+                        val bounds = coordinates.boundsInRoot()
+                        onTextBounds(
+                            bounds.left, bounds.top, bounds.right, bounds.bottom
+                        )
+                    }
+                } else {
+                    Modifier
+                }
             )
             .then(headingModifier)
     )

@@ -66,7 +66,9 @@ fun MobileLayout(
     maxContentWidth: androidx.compose.ui.unit.Dp = 840.dp,
     showFormattingMarks: Boolean = false,
     showGridlines: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectionController: com.tosin.docprocessor.ui.editor.selection
+    .DocumentSelectionController? = null
 ) {
     val elements = viewModel.documentElements
     val uiState by viewModel.uiState.collectAsState()
@@ -120,7 +122,8 @@ fun MobileLayout(
                     viewModel = viewModel,
                     showGridlines = showGridlines,
                     modifier = listModifier
-                        .padding(horizontal = horizontalPadding)
+                        .padding(horizontal = horizontalPadding),
+                    selectionController = selectionController
                 )
             } else {
                 // Preview remains explicitly read-only; edit mode owns native text

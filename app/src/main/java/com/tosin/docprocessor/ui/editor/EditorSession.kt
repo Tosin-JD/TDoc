@@ -92,12 +92,13 @@ class EditorSession(
         label: String,
         elements: List<DocumentElement>,
         refreshOutline: Boolean = false,
+        coalesceKey: String? = null,
         metadata: (ParsedDocument) -> ParsedDocument = { it }
     ): Boolean {
         if (elements === documentElements) return false
-        commitProjectedElementDiff(label, elements, refreshOutline, metadata)
+        commitProjectedElementDiff(label, elements, refreshOutline, metadata, coalesceKey)
             ?.let { return it }
-        return commitRichTransform(label, refreshOutline = refreshOutline) { source ->
+        return commitRichTransform(label, refreshOutline = refreshOutline, coalesceKey = coalesceKey) { source ->
             metadata(projectionAdapterGateway(elements, source))
         }
     }
@@ -122,7 +123,8 @@ class EditorSession(
         label: String,
         elements: List<DocumentElement>,
         refreshOutline: Boolean,
-        metadata: (ParsedDocument) -> ParsedDocument
+        metadata: (ParsedDocument) -> ParsedDocument,
+        coalesceKey: String? = null
     ): Boolean? {
         val current = documentElements
         if (elements.size != current.size) return null
@@ -163,12 +165,12 @@ class EditorSession(
         if (targets.isEmpty()) {
             // Content-equal rebuild (e.g. label re-render): only [metadata]
             // can change the document.
-            return commitRichTransform(label, refreshOutline = refreshOutline) {
+            return commitRichTransform(label, refreshOutline = refreshOutline, coalesceKey = coalesceKey) {
                 metadata(it)
             }
         }
 
-        return commitRichTransform(label, refreshOutline = refreshOutline) { base ->
+        return commitRichTransform(label, refreshOutline = refreshOutline, coalesceKey = coalesceKey) { base ->
             var updated = base
             val resources = base.resources.toMutableMap()
             targets.forEach { (id, element, imageOrdinal) ->
@@ -305,12 +307,13 @@ class EditorSession(
     internal fun commitRichTransform(
         label: String,
         refreshOutline: Boolean = false,
+        coalesceKey: String? = null,
         transform: (ParsedDocument) -> ParsedDocument
     ): Boolean {
         val current = richDocumentStore.document
         val updated = transform(current)
         if (updated == current) return false
-        val result = richDocumentStore.replaceWithHistory(updated, label)
+        val result = richDocumentStore.replaceWithHistory(updated, label, coalesceKey)
         if (result !is DocumentEditResult.Success) return false
         refreshProjectionFromRich()
         refreshHistoryFlags()
@@ -336,13 +339,18 @@ class EditorSession(
     internal fun commitRichSpanUpdates(
         label: String,
         updates: Map<String, List<TextSpan>>,
-        refreshOutline: Boolean = false
+        refreshOutline: Boolean = false,
+        coalesceKey: String? = null
     ): Boolean {
         if (updates.isEmpty()) return false
         val inlinesById = updates.mapValues { (_, spans) ->
             spans.flatMap(legacyInlineProjection::inline)
         }
-        return commitRichTransform(label, refreshOutline = refreshOutline) { document ->
+        return commitRichTransform(
+            label,
+            refreshOutline = refreshOutline,
+            coalesceKey = coalesceKey
+        ) { document ->
             inlinesById.entries.fold(document) { doc, (elementId, inlines) ->
                 RichDocumentTraversal.update(
                     doc,
@@ -516,7 +524,6 @@ class EditorSession(
             activeSelection = null,
             pendingFocusElementId = null,
             pendingFocusOffset = 0,
-            pendingSelectAllElementId = null,
             focusedElementId = null
         )
     }

@@ -92,9 +92,17 @@ class PrintSelectionEngine(
      * Elements without a retained [StaticLayout] (images, tables, …) are not
      * selectable in this pass.
      */
-    fun hitTest(xPt: Float, yPt: Float): Point? {
+    fun hitTest(xPt: Float, yPt: Float): Point? = hitTestIn(orderedElements(), xPt, yPt)
+
+    /**
+     * Hit-tests an explicit candidate list in reverse (topmost-first) order.
+     * Edit-mode taps pass only the editable body text elements so story
+     * blocks (page headers/footers/notes) can never become edit targets
+     * (TODO10A A.2).
+     */
+    fun hitTestIn(candidates: List<PositionedElement>, xPt: Float, yPt: Float): Point? {
         val pxPerPt = unitConverter.ptToPx(1f)
-        for (element in orderedElements().asReversed()) {
+        for (element in candidates.asReversed()) {
             if (!element.bounds.contains(xPt, yPt)) continue
             val layout = textLayout(element) ?: continue
             val localX = ((xPt - element.bounds.left) * pxPerPt)

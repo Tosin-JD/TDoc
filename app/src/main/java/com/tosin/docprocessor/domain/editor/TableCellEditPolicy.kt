@@ -46,6 +46,25 @@ object TableCellEditPolicy {
     fun isEditableGridCell(table: DocumentElement.Table, row: Int, gridColumn: Int): Boolean =
         richCellIndex(table, row, gridColumn) != null
 
+    /**
+     * All editable `(row, gridColumn)` pairs in row-major order, using the
+     * same grid-column accumulation as [richCellIndex] (merge spans advance
+     * the column; covered cells occupy a column but are not editable).
+     * Used by cell-surface registration (TODO10D D.2) and cell-range
+     * coverage (TODO10D D.5).
+     */
+    fun editableGridCells(table: DocumentElement.Table): List<Pair<Int, Int>> =
+        effectiveRichRows(table).flatMapIndexed { row, cells ->
+            buildList {
+                var column = 0
+                cells.forEach { cell ->
+                    val span = cell.colSpan.coerceAtLeast(1)
+                    if (!cell.isCovered) add(row to column)
+                    column += span
+                }
+            }
+        }
+
     /** Styled spans of the cell at grid `(row, gridColumn)`, or null. */
     fun spansForGridCell(
         table: DocumentElement.Table,

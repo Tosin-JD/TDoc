@@ -51,11 +51,16 @@ data class EditorUiState(
     val showRuler: Boolean = true,
     /** Current text selection inside the active editable element (WF-C4). */
     val activeSelection: DocumentSelection? = null,
+    /**
+     * TODO10D D.1 — cell-scoped text selection (Option 2 decision, see
+     * `NestedTableSelection` KDoc). Lives beside [activeSelection]: the two
+     * describe different scopes and are arbitrated in `SelectionCommands`.
+     * Null when no table cell owns a selection.
+     */
+    val tableCellSelection: com.tosin.docprocessor.domain.editor.TableCellRange? = null,
     /** One-shot focus request after block split/merge (WF-C7/C10). */
     val pendingFocusElementId: String? = null,
     val pendingFocusOffset: Int = 0,
-    /** One-shot select-all request for the active editable element (WF-C4). */
-    val pendingSelectAllElementId: String? = null,
     /** Undo history availability (WF-C19–C21). */
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,

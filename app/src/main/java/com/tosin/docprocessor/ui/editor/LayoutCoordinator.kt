@@ -9,8 +9,6 @@ import com.tosin.docprocessor.domain.pagination.LayoutEngine
 import com.tosin.docprocessor.domain.pagination.PageWindowPolicy
 import com.tosin.docprocessor.domain.pagination.SectionResolver
 import com.tosin.docprocessor.domain.document.model.ParsedDocument
-import com.tosin.docprocessor.domain.layout.DocumentLayoutProjection
-import com.tosin.docprocessor.domain.layout.DocumentLayoutSnapshot
 import com.tosin.docprocessor.domain.layout.LayoutRevision
 import com.tosin.docprocessor.domain.layout.RichLayoutInvalidator
 import com.tosin.docprocessor.domain.layout.RichLayoutPlanMapper
@@ -57,13 +55,6 @@ class LayoutCoordinator(
 
     private val _layoutPages = MutableStateFlow<List<PageModel>>(emptyList())
     val layoutPages: StateFlow<List<PageModel>> = _layoutPages.asStateFlow()
-
-    /**
-     * Rich, flat-independent fragment view of the last live pagination pass
-     * (P4-T12 / P5-T11). Null until the first layout pass completes.
-     */
-    private val _layoutFragments = MutableStateFlow<DocumentLayoutSnapshot?>(null)
-    val layoutFragments: StateFlow<DocumentLayoutSnapshot?> = _layoutFragments.asStateFlow()
 
     /**
      * Rich invalidation plan and its flat projection from the latest
@@ -219,13 +210,6 @@ class LayoutCoordinator(
             layoutSnapshot = snapshot
             layoutInput = data
             layoutRichInput = richDocument
-            _layoutFragments.value = DocumentLayoutProjection.snapshot(
-                document = richDocument,
-                pages = snapshot.pages,
-                revision = richRevision,
-                widthKey = dimensions.hashCode(),
-                fontScaleKey = fontScaleKey
-            )
             // P4-T12: page indices are presentation order, not identity. Keep
             // the reader anchored to the same content when a reflow shifts it.
             val anchoredPage = PageAnchorPolicy

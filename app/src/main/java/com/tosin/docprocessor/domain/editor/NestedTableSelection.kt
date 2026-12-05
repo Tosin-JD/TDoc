@@ -4,6 +4,39 @@ import com.tosin.docprocessor.domain.document.model.BlockNode
 import com.tosin.docprocessor.domain.document.model.ParsedDocument
 import com.tosin.docprocessor.domain.document.model.StableNodeId
 
+/**
+ * TODO10D D.1 — selection representation decision (recorded):
+ *
+ * **Option 2 chosen: cell-scoped parallel selection state.** Cell text
+ * selection lives in `EditorUiState.tableCellSelection: TableCellRange?`,
+ * beside — not inside — `DocumentSelection`. Rationale: `DocumentSelection`
+ * parts are keyed by flat `elementId` + content offsets, but a table is ONE
+ * `DocumentElement.Table` whose cell content blocks are nested in the rich
+ * tree (`RichSelectionProjection` is depth-0-only), so Option 1 (extending
+ * `DocumentSelection`) would break the "elementId ∈ documentElements"
+ * invariant and ripple through serializers/policies/toolbar. Option 3
+ * (encoding cell ranges into `Kind.TABLE` offsets) was rejected as a hack.
+ * Option 2 reuses this file's already-tested cursor/range model and the
+ * rich ops that consume it (`InsertRichTableCellText`, `ClearRichTableRange`).
+ *
+ * Arbitration (see `SelectionCommands`): exactly one selection is "live" —
+ * when `activeTableCell != null` and the table still resolves, cell commands
+ * (copy/cut/delete/format-target) win; `activeSelection` remains stored for
+ * document-level ops. A document gesture that produces a non-null
+ * `activeSelection` clears `tableCellSelection`; activating a cell does NOT
+ * clear `activeSelection` (different scope).
+ *
+ * TODO10D D.5 — cross-cell text selection is **deferred**. `TableCellRange`
+ * already models multi-cell anchor→focus ranges in row-major order, but
+ * producing them needs cell surfaces in the controller's document order,
+ * per-cell offset-precise delete/copy policies, and gesture hit-testing
+ * across `TableGrid`'s single `Layout`. Interim behaviour: drag-selection
+ * inside the table is handled by the active cell's native field selection
+ * only; long-press on an inactive cell activates it. Extension point: add
+ * `cellRef`-bearing records to `SelectionSurfaceRegistry` document order and
+ * produce `TableCellRange` from cell-anchor → cell-focus hits — do NOT force
+ * `TableCellRange` into `DocumentSelection.Parts`.
+ */
 data class TableCellCursor(
     val tableId: StableNodeId,
     val rowIndex: Int,
@@ -22,8 +55,8 @@ data class TableCellRange(
     fun contains(cursor: TableCellCursor): Boolean {
         val normalized = normalized()
         return cursor.tableId == normalized.anchor.tableId &&
-            compare(cursor, normalized.anchor) >= 0 &&
-            compare(cursor, normalized.focus) <= 0
+                compare(cursor, normalized.anchor) >= 0 &&
+                compare(cursor, normalized.focus) <= 0
     }
 
     companion object {
@@ -59,10 +92,17 @@ object NestedTableSelection {
         val cell = row.cells.getOrNull(cursor.columnIndex) ?: return null
         val childLocations = RichDocumentTraversal.allBlocks(document).filter { location ->
             location.parentId == cursor.tableId ||
-                location.path.startsWith("${tableLocation.path}:row:")
+                    location.path.startsWith("${tableLocation.path}:row:")
         }
         val requested = cursor.blockId?.let { id ->
-            childLocations.firstOrNull { it.id == id && belongsToCell(it.path, tableLocation.path, cursor.rowIndex, cursor.columnIndex) }
+            childLocations.firstOrNull {
+                it.id == id && belongsToCell(
+                    it.path,
+                    tableLocation.path,
+                    cursor.rowIndex,
+                    cursor.columnIndex
+                )
+            }
         }
         val content = requested ?: childLocations.firstOrNull {
             belongsToCell(it.path, tableLocation.path, cursor.rowIndex, cursor.columnIndex)

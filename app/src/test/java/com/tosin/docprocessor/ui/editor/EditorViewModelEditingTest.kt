@@ -318,4 +318,42 @@ class EditorViewModelEditingTest : EditorViewModelTestSupport() {
             paragraphText(session.documentElements.last())
         )
     }
+
+    // --- TODO10A A.6: typing bursts coalesce into one undo step ---
+
+    @Test
+    fun `typing burst on one element coalesces into a single undo step`() = runBlocking {
+        val viewModel = createViewModel()
+        openDocument(viewModel)
+        viewModel.enterEditMode()
+
+        viewModel.updateParagraph(0, AnnotatedString("Hello world!"))
+        viewModel.updateParagraph(0, AnnotatedString("Hello world!!"))
+        viewModel.updateParagraph(0, AnnotatedString("Hello world!!!"))
+
+        viewModel.undo()
+
+        assertEquals("Hello world", paragraphText(viewModel.documentElements[0]))
+        Unit
+    }
+
+    @Test
+    fun `edits on different elements stay separate undo steps`() = runBlocking {
+        val viewModel = createViewModel()
+        openDocument(viewModel)
+        viewModel.enterEditMode()
+
+        viewModel.updateParagraph(0, AnnotatedString("Changed paragraph"))
+        viewModel.updateSectionHeader(1, "Changed heading")
+
+        viewModel.undo()
+        assertEquals(
+            "Heading",
+            (viewModel.documentElements[1] as DocumentElement.SectionHeader).text
+        )
+
+        viewModel.undo()
+        assertEquals("Hello world", paragraphText(viewModel.documentElements[0]))
+        Unit
+    }
 }

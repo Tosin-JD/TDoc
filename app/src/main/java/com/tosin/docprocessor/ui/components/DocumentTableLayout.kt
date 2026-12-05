@@ -58,7 +58,11 @@ public fun DocumentTable(
     /** Grid coordinates of the cell currently being edited in place. */
     activeCell: Pair<Int, Int>? = null,
     /** Composes the editor shown inside the active cell. */
-    cellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
+    cellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null,
+    /** Owning table element id for cell selection-surface registration (TODO10D). */
+    tableId: String? = null,
+    /** Index of the table in `documentElements` for surface document order. */
+    elementIndex: Int? = null
 ) {
     if (model.isEmpty) return
 
@@ -143,7 +147,9 @@ public fun DocumentTable(
                     onCellEdit = onCellEdit,
                     typographyMode = typographyMode,
                     activeCell = activeCell,
-                    cellEditor = cellEditor
+                    cellEditor = cellEditor,
+                    tableId = tableId,
+                    elementIndex = elementIndex
                 )
             }
         }
@@ -168,7 +174,9 @@ internal fun TableGrid(
     onCellEdit: ((row: Int, col: Int, content: AnnotatedString) -> Unit)? = null,
     typographyMode: TypographyMode = TypographyMode.PRINT,
     activeCell: Pair<Int, Int>? = null,
-    cellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null
+    cellEditor: (@Composable (row: Int, column: Int) -> Unit)? = null,
+    tableId: String? = null,
+    elementIndex: Int? = null
 ) {
     val placements = remember(model, columnWidthsDp.size) {
         buildList {
@@ -214,7 +222,9 @@ internal fun TableGrid(
                         { cellEditor(placement.rowIndex, placement.columnIndex) }
                     } else {
                         null
-                    }
+                    },
+                    tableId = tableId,
+                    elementIndex = elementIndex
                 )
             }
         },

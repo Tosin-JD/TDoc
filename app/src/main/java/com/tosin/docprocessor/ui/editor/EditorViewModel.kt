@@ -2,6 +2,7 @@ package com.tosin.docprocessor.ui.editor
 
 import android.net.Uri
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tosin.docprocessor.core.rendering.DocumentImageLoader
@@ -36,6 +37,9 @@ import com.tosin.docprocessor.domain.editor.InsertObjectKind
 import com.tosin.docprocessor.domain.editor.PasteMode
 import com.tosin.docprocessor.domain.editor.PictureFormat
 import com.tosin.docprocessor.domain.editor.SelectionGranularityPolicy
+import com.tosin.docprocessor.domain.editor.TableCellCursor
+import com.tosin.docprocessor.domain.editor.TableCellRange
+import com.tosin.docprocessor.domain.document.model.StableNodeId
 import com.tosin.docprocessor.domain.export.pdf.PdfExportOptions
 import com.tosin.docprocessor.domain.formatting.CaseTransformPolicy
 import com.tosin.docprocessor.domain.formatting.CharacterFormat
@@ -200,10 +204,6 @@ class EditorViewModel @Inject constructor(
         })
     val layoutPages: StateFlow<List<PageModel>> = layoutCoordinator.layoutPages
 
-    /** Rich layout fragments for the last live pagination pass (P4-T12/P5-T11). */
-    val layoutFragments: StateFlow<com.tosin.docprocessor.domain.layout.DocumentLayoutSnapshot?> =
-        layoutCoordinator.layoutFragments
-
     /**
      * Zero-based page holding the content the reader was on before the latest
      * repagination (P4-T12). Print layout scrolls here so an edit above the
@@ -339,7 +339,9 @@ class EditorViewModel @Inject constructor(
         table.insertTable(rowCount, columnCount, headerRow)
 
     val activeTableCell: Pair<Int, Int>? get() = table.activeTableCell;
-    fun setActiveTableCell(row: Int, col: Int) = table.setActiveTableCell(row, col);
+    fun setActiveTableCell(row: Int, col: Int, tableId: String? = null) =
+        table.setActiveTableCell(row, col, tableId);
+
     fun insertTableRow(rowIndex: Int? = null, atBeginning: Boolean = false) =
         table.insertTableRow(rowIndex, atBeginning)
 
@@ -483,11 +485,68 @@ class EditorViewModel @Inject constructor(
     fun updateTableCell(tableId: String, row: Int, col: Int, newContent: AnnotatedString) =
         table.updateTableCell(tableId, row, col, newContent);
 
+    /**
+     * TODO10D D.4: commits the active cell field's full [TextFieldValue] —
+     * caret offset disambiguates repeated characters and IME composition
+     * state gates pending-format consumption.
+     */
+    fun updateTableCellValue(tableId: String, row: Int, col: Int, value: TextFieldValue) =
+        table.updateTableCell(
+            tableId, row, col, value.annotatedString,
+            caretOffset = value.selection.end,
+            isComposing = value.composition != null
+        )
+
     /** Moves the active table cell by a grid step (Tab / arrow-out). */
     fun moveActiveTableCell(rowDelta: Int, columnDelta: Int) =
         table.moveActiveTableCell(rowDelta, columnDelta);
 
-    fun clearActiveTableCell() = table.clearActiveTableCell();
+    fun clearActiveTableCell() {
+        table.clearActiveTableCell()
+        selectionCommands.clearTableCellSelection()
+    }
+
+    // --- TODO10D D.3/D.6: cell selection reporting + table exit ---------
+
+    /** Reports the active cell field's selection as a [TableCellRange]. */
+    fun setTableCellSelection(
+        tableId: String, row: Int, col: Int, start: Int, end: Int
+    ) {
+        val id = StableNodeId(tableId)
+        val anchor = TableCellCursor(id, row, col, utf16Offset = minOf(start, end))
+        val focus = TableCellCursor(id, row, col, utf16Offset = maxOf(start, end))
+        selectionCommands.setTableCellSelection(TableCellRange(anchor, focus))
+    }
+
+    /**
+     * TODO10D D.6: escapes the table at a grid boundary — clears the active
+     * cell and places the document caret in the nearest text element before
+     * ([backward]) or after the table.
+     */
+    fun exitTableCell(backward: Boolean) {
+        val tableId = table.activeTableId
+        val elements = documentElements
+        val tableIndex = elements.indexOfFirst { it.id == tableId }
+        table.clearActiveTableCell()
+        selectionCommands.clearTableCellSelection()
+        if (tableIndex < 0) return
+        val step = if (backward) -1 else 1
+        var index = tableIndex + step
+        while (index in elements.indices) {
+            val element = elements[index]
+            // Only paragraphs own an IME field on mobile; headings are
+            // read-only surfaces there, so skipping them avoids a dead caret.
+            if (element is DocumentElement.Paragraph) {
+                val length = SelectionGranularityPolicy.contentLength(element)
+                selectionCommands.focusCaretAt(
+                    element.id, if (backward) length else 0,
+                    DocumentSelection.Kind.PARAGRAPH_TEXT
+                )
+                return
+            }
+            index += step
+        }
+    }
 
     fun headerFooterStories(): List<HeaderFooterEditPolicy.StorySummary> = headerFooter.headerFooterStories();
     fun updateHeaderFooterSpans(key: HeaderFooterEditPolicy.StoryKey, newContent: AnnotatedString) =
@@ -600,7 +659,7 @@ class EditorViewModel @Inject constructor(
 
     fun pastePlainText(text: String) = textEdits.pastePlainText(text)
     fun requestSelectAll() = selectionCommands.requestSelectAll();
-    fun consumeSelectAllRequest() = selectionCommands.consumeSelectAllRequest();
+
     fun setZoomScale(scale: Float) = editorUiCommands.setZoomScale(scale);
     fun setFocusedElement(elementId: String?) = editorUiCommands.setFocusedElement(elementId)
     fun clearFocusedElement(elementId: String) = editorUiCommands.clearFocusedElement(elementId)

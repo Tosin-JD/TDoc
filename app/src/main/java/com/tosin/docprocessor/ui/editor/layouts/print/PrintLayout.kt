@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -37,6 +38,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -45,7 +49,9 @@ import com.tosin.docprocessor.core.color.DocumentColorTokens
 import com.tosin.docprocessor.core.rendering.CanvasBlockPainter
 import com.tosin.docprocessor.core.rendering.DocumentImageLoaders
 import com.tosin.docprocessor.domain.model.layout.PageDimensions
+import com.tosin.docprocessor.domain.editor.CrossSelectionPolicy
 import com.tosin.docprocessor.domain.editor.DocumentSelection
+import com.tosin.docprocessor.domain.editor.SelectionGranularityPolicy
 import com.tosin.docprocessor.ui.editor.input.DocumentAccessibilityAnchor
 import com.tosin.docprocessor.ui.editor.input.PrintAccessibilityActions
 import com.tosin.docprocessor.domain.editor.TextSpanPolicy
@@ -54,6 +60,14 @@ import com.tosin.docprocessor.domain.pagination.UnitConverter
 import com.tosin.docprocessor.ui.editor.EditorViewModel
 import com.tosin.docprocessor.ui.editor.input.mergeNativeBlock
 import com.tosin.docprocessor.ui.editor.input.splitNativeBlock
+import com.tosin.docprocessor.ui.editor.selection.DocumentCaretNavigator
+import com.tosin.docprocessor.ui.editor.selection.DocumentSelectionController
+import com.tosin.docprocessor.ui.editor.selection.DocumentSelectionDragEvent
+import com.tosin.docprocessor.ui.editor.selection.PrintSurfaceRegistry
+import com.tosin.docprocessor.ui.editor.selection.SelectionRenderAuthority
+import com.tosin.docprocessor.ui.editor.selection.SelectionRenderAuthorityPolicy
+import com.tosin.docprocessor.ui.editor.selection.documentSelectionDrag
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -65,6 +79,9 @@ fun PrintLayout(
     isDarkMode: Boolean = false,
     showObjectHandles: Boolean = false,
     showRuler: Boolean = false,
+    selectionController: DocumentSelectionController? = null,
+    /** Test hook: invoked once with the live fragment registry (TODO10E E.4). */
+    onRegistryCreated: ((PrintSurfaceRegistry) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -95,6 +112,68 @@ fun PrintLayout(
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     val coroutineScope = rememberCoroutineScope()
     val zoomAnimatable = remember { Animatable(1f) }
+
+    // TODO10C C.1/C.3/C.5: print selection surfaces + the shared document
+    // selection controller. The registry is platform-local (StaticLayout
+    // fragments); the controller may be shared with mobile via
+    // [selectionController] so one instance serves both view modes.
+    val printSelectionRegistry = remember {
+        PrintSurfaceRegistry().also { onRegistryCreated?.invoke(it) }
+    }
+    val documentSelectionController =
+        selectionController ?: remember { DocumentSelectionController() }
+    val rootOrigin = remember { mutableStateOf(Offset.Zero) }
+    var viewportHeightPx by remember { mutableStateOf(0f) }
+    var autoScrollStep by remember { mutableStateOf(0f) }
+    var preGestureSelection by remember { mutableStateOf<DocumentSelection?>(null) }
+
+    // Edge auto-scroll during a selection drag: the gesture detector cannot
+    // suspend on the scroll mutex, so it reports a delta per move event and
+    // this loop applies it. Deltas arrive in root px; LazyColumn scrolls in
+    // unscaled px, so divide by the zoom graphicsLayer scale.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val step = autoScrollStep
+            if (step != 0f) {
+                listState.scroll { scrollBy(step / zoomScale.coerceAtLeast(0.1f)) }
+                delay(16)
+            } else {
+                delay(50)
+            }
+        }
+    }
+
+    // pointerInput(Unit) captures its lambdas once; route events through a
+    // remembered state so the handler always sees the latest uiState.
+    val latestDragEventHandler = rememberUpdatedState { event: DocumentSelectionDragEvent ->
+        when (event) {
+            is DocumentSelectionDragEvent.Begin -> {
+                preGestureSelection = uiState.activeSelection
+                documentSelectionController.begin(viewModel.documentElements, event.hit)
+                    ?.let { viewModel.setActiveSelection(it) }
+            }
+
+            is DocumentSelectionDragEvent.Move -> {
+                autoScrollStep = event.scrollDeltaPx
+                val hit = event.hit
+                if (hit != null) {
+                    documentSelectionController.update(viewModel.documentElements, hit)
+                        ?.let { viewModel.setActiveSelection(it) }
+                }
+                // null hit (margins/non-text/offscreen): keep last focus.
+            }
+
+            DocumentSelectionDragEvent.End -> {
+                autoScrollStep = 0f
+            }
+
+            DocumentSelectionDragEvent.Cancel -> {
+                documentSelectionController.cancel()
+                preGestureSelection?.let { viewModel.setActiveSelection(it) }
+                autoScrollStep = 0f
+            }
+        }
+    }
 
     // Pagination is owned by EditorViewModel + LayoutEngine (WF-U4/U5).
     // The composable only reports theme changes and visible ranges.
@@ -174,6 +253,31 @@ fun PrintLayout(
                     }
                 )
             }
+            .onGloballyPositioned { coordinates ->
+                rootOrigin.value = coordinates.boundsInRoot().topLeft
+            }
+            .onSizeChanged { viewportHeightPx = it.height.toFloat() }
+            // TODO10C C.3/C.5: one document-level long-press-drag detector
+            // for all pages (cross-page drags resolve through the shared
+            // registry + controller, not per-page engine state).
+            .then(
+                if (isEditable) {
+                    Modifier.documentSelectionDrag(
+                        hitTest = { position ->
+                            printSelectionRegistry.hitTest(
+                                position.x + rootOrigin.value.x,
+                                position.y + rootOrigin.value.y
+                            )
+                        },
+                        viewportHeightPx = { viewportHeightPx },
+                        autoScrollEdgePx = with(density) { 56.dp.toPx() },
+                        autoScrollMaxPx = with(density) { 14.dp.toPx() },
+                        onEvent = { event -> latestDragEventHandler.value(event) }
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .transformable(state = transformState),
         contentAlignment = Alignment.TopCenter
     ) {
@@ -210,27 +314,52 @@ fun PrintLayout(
                 uiState.pendingFocusElementId == activeId
             }
         val activePosition = if (isEditable && activeId != null) {
-            val candidates = textPositions.filter { it.logicalElementId == activeId }
-            candidates.firstOrNull { it.elementId == activeId }
-                ?: activeOffset?.let { offset ->
-                    candidates.firstOrNull { positioned ->
-                        val logical = viewModel.documentElements.firstOrNull {
-                            it.id == positioned.logicalElementId
-                        }
-                        val labelOffset = if (
-                            positioned.element is DocumentElement.Paragraph &&
-                            positioned.element.listLabel == null &&
-                            logical is DocumentElement.Paragraph &&
-                            logical.listLabel != null
-                        ) "${logical.listLabel} ".length else 0
-                        val start = positioned.charStart - labelOffset
-                        val end = positioned.charEnd - labelOffset
-                        offset >= start && (offset < end ||
-                                offset == end && positioned == candidates.lastOrNull())
-                    }
-                }
-                ?: candidates.firstOrNull()
+            PrintFragmentResolver.resolve(
+                candidates = textPositions.filter { it.logicalElementId == activeId },
+                activeOffset = activeOffset,
+                logical = viewModel.documentElements.firstOrNull { it.id == activeId }
+            )
         } else null
+
+        // TODO10C C.5/C.7: selectable blocks for caret navigation, and the
+        // selection render authority. The mobile policy decides native vs
+        // overlay; print additionally requires OVERLAY_ALL when the active
+        // element's selection slice escapes the *active fragment* — a
+        // single Range spanning two fragments of one paragraph cannot be
+        // painted by the one mounted field.
+        val navTextBlocks = remember(viewModel.documentElements) {
+            CrossSelectionPolicy.textBlocks(viewModel.documentElements)
+        }
+        val selectionAuthority = run {
+            val base = SelectionRenderAuthorityPolicy.forSelection(
+                selection = uiState.activeSelection,
+                activeEditingElementId = activeId,
+                activeElementHasField = activePosition != null
+            )
+            if (base == SelectionRenderAuthority.NATIVE_FIELD && activePosition != null) {
+                val logical = viewModel.documentElements.firstOrNull {
+                    it.id == activePosition.logicalElementId
+                }
+                val slice = uiState.activeSelection?.let {
+                    selectionSlice(it, activePosition.logicalElementId)
+                }
+                if (slice != null && logical != null) {
+                    val fragStart = PrintFragmentResolver.logicalContentStart(
+                        activePosition, logical
+                    )
+                    val fragEnd = PrintFragmentResolver.logicalEnd(activePosition, logical)
+                    if (slice.min < fragStart || slice.max > fragEnd) {
+                        SelectionRenderAuthority.OVERLAY_ALL
+                    } else {
+                        base
+                    }
+                } else {
+                    base
+                }
+            } else {
+                base
+            }
+        }
         // P5-T08: page content is painted on a canvas, not composed as views.
         // This zero-size anchor view publishes a virtual accessibility
         // hierarchy for the visible pages (blocks, cells, copy/cut/paste and
@@ -287,20 +416,17 @@ fun PrintLayout(
                                 pendingObjectKind = uiState.pendingObjectKind,
                                 pendingFocusElementId = uiState.pendingFocusElementId,
                                 pendingFocusOffset = uiState.pendingFocusOffset,
-                                pendingSelectAllElementId = uiState.pendingSelectAllElementId,
-                                activeSelection = uiState.activeSelection
+                                activeSelection = uiState.activeSelection,
+                                selectionRegistry = printSelectionRegistry
                             )
                             pageActivePosition?.let { positioned ->
                                 val textElement = positioned.element
                                 val logicalElement = viewModel.documentElements.firstOrNull {
                                     it.id == positioned.logicalElementId
                                 }
-                                val labelOffset = if (
-                                    textElement is DocumentElement.Paragraph &&
-                                    textElement.listLabel == null &&
-                                    logicalElement is DocumentElement.Paragraph &&
-                                    logicalElement.listLabel != null
-                                ) "${logicalElement.listLabel} ".length else 0
+                                val labelOffset = PrintFragmentResolver.labelOffset(
+                                    positioned, logicalElement
+                                )
                                 val baseOffset = positioned.charStart - labelOffset
                                 val activeSelection = when (val selected = uiState.activeSelection) {
                                     is DocumentSelection.Range ->
@@ -326,12 +452,15 @@ fun PrintLayout(
                                     is DocumentElement.SectionHeader -> logicalElement.text.length
                                     else -> 0
                                 }
+                                // The separate marker strip is only for
+                                // unsplit list paragraphs, whose field text
+                                // excludes the label. A split fragment's
+                                // field already contains the materialized
+                                // "N. " span (labelOffset > 0), so showing
+                                // the marker again would duplicate it.
                                 val markerLabel = when {
                                     textElement is DocumentElement.Paragraph &&
                                             textElement.listLabel != null -> textElement.listLabel
-
-                                    labelOffset > 0 && logicalElement is DocumentElement.Paragraph ->
-                                        logicalElement.listLabel
 
                                     else -> null
                                 }
@@ -401,8 +530,14 @@ fun PrintLayout(
                                         }
                                     },
                                     onBoundaryDelete = { backward ->
+                                        // charStart == 0 marks the first
+                                        // fragment — the only one that can
+                                        // sit at the block boundary. baseOffset
+                                        // is charStart - labelOffset (-3 for a
+                                        // split list's first fragment) and
+                                        // must not gate the merge (TODO10C C.6).
                                         val atBoundary = if (backward) {
-                                            baseOffset == 0
+                                            positioned.charStart == 0
                                         } else {
                                             !positioned.isFragment ||
                                                     positioned.charEnd - labelOffset >= logicalTextLength
@@ -418,17 +553,67 @@ fun PrintLayout(
                                         }
                                     },
                                     caretOffset = caretOffset,
-                                    canMergeBackward = baseOffset == 0,
+                                    canMergeBackward = positioned.charStart == 0,
                                     canMergeForward = !positioned.isFragment ||
                                             positioned.charEnd - labelOffset >= logicalTextLength,
-                                    selectAllRequested =
-                                        uiState.pendingSelectAllElementId == positioned.logicalElementId ||
-                                                uiState.pendingSelectAllElementId == positioned.elementId,
-                                    onSelectAllConsumed = viewModel::consumeSelectAllRequest,
                                     onPendingFocusConsumed = viewModel::consumePendingFocus,
                                     activeSelection = uiState.activeSelection,
                                     selectionOffsetBase = baseOffset,
                                     markerLabel = markerLabel,
+                                    // TODO10C C.7: fragment-aware arrow/Home/End
+                                    // navigation across fragments and pages.
+                                    onNavigationKey = PrintNavigationKeyHandler { key, shift, ctrlMeta, caretOffset,
+                                                                                  collapsed, firstLine, lastLine ->
+                                        val fragStart = PrintFragmentResolver
+                                            .logicalContentStart(positioned, logicalElement)
+                                        val fragEnd = PrintFragmentResolver
+                                            .logicalEnd(positioned, logicalElement)
+                                        val caretLogical = (baseOffset + caretOffset)
+                                            .coerceIn(fragStart, fragEnd)
+                                        val action = PrintCaretNavigator.actionFor(
+                                            key = key,
+                                            shiftPressed = shift,
+                                            ctrlOrMetaPressed = ctrlMeta,
+                                            elementId = positioned.logicalElementId,
+                                            fragmentStart = fragStart,
+                                            fragmentEnd = fragEnd,
+                                            contentOffset = caretLogical,
+                                            contentLength = logicalTextLength,
+                                            kind = kind,
+                                            isFirstLine = firstLine,
+                                            isLastLine = lastLine,
+                                            fieldSelectionCollapsed = collapsed,
+                                            selection = uiState.activeSelection,
+                                            blocks = navTextBlocks
+                                        ) ?: return@PrintNavigationKeyHandler false
+                                        when (action) {
+                                            is DocumentCaretNavigator.Action.PlaceCaret -> {
+                                                viewModel.focusCaretAt(
+                                                    action.elementId,
+                                                    action.offset,
+                                                    action.kind
+                                                )
+                                                true
+                                            }
+
+                                            is DocumentCaretNavigator.Action.Extend -> {
+                                                val selection = CrossSelectionPolicy
+                                                    .selectionBetween(
+                                                        viewModel.documentElements,
+                                                        action.anchor,
+                                                        action.focus
+                                                    )
+                                                if (selection != null) {
+                                                    viewModel.setActiveSelection(selection)
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                        }
+                                    },
+                                    suppressNativeSelection =
+                                        selectionAuthority == SelectionRenderAuthority.OVERLAY_ALL,
                                     modifier = Modifier.offset(x = pageOriginX, y = 12.dp)
                                 )
                             }
@@ -446,6 +631,18 @@ fun PrintLayout(
                     )
                 }
             }
+        }
+
+        // TODO10C C.4: per-line highlights for every selected fragment on
+        // every retained page, drawn above the pages in root px.
+        if (selectionAuthority == SelectionRenderAuthority.OVERLAY_ALL) {
+            PrintSelectionHighlightLayer(
+                registry = printSelectionRegistry,
+                selection = uiState.activeSelection,
+                origin = rootOrigin.value,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }

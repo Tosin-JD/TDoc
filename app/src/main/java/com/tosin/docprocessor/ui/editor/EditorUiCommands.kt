@@ -25,8 +25,7 @@ class EditorUiCommands(
                 activeEditingElementId = null,
                 activeSelection = null,
                 pendingFocusElementId = null,
-                pendingFocusOffset = 0,
-                pendingSelectAllElementId = null
+                pendingFocusOffset = 0
             )
         }
     }
@@ -89,7 +88,6 @@ class EditorUiCommands(
             activeSelection = if (leavingEdit) null else state.activeSelection,
             pendingFocusElementId = if (leavingEdit) null else state.pendingFocusElementId,
             pendingFocusOffset = if (leavingEdit) 0 else state.pendingFocusOffset,
-            pendingSelectAllElementId = if (leavingEdit) null else state.pendingSelectAllElementId,
             focusedElementId = if (leavingEdit) null else state.focusedElementId
         )
     }

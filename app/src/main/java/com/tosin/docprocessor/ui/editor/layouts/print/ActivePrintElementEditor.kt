@@ -18,8 +18,8 @@ import com.tosin.docprocessor.domain.pagination.UnitConverter
  *
  * Paragraph fragments and headings delegate to [ActiveParagraphEditor] and
  * [ActiveHeaderEditor]; caret/selection plumbing lives in the helpers of
- * this package. [PageActiveEditorHost] derives merge eligibility before
- * mounting this dispatcher.
+ * this package. Merge eligibility is derived by the caller
+ * (`PrintLayout`).
  */
 @Composable
 fun ActivePrintElementEditor(
@@ -36,12 +36,12 @@ fun ActivePrintElementEditor(
     caretOffset: Int? = null,
     canMergeBackward: Boolean = true,
     canMergeForward: Boolean = true,
-    selectAllRequested: Boolean = false,
-    onSelectAllConsumed: () -> Unit = {},
     onPendingFocusConsumed: () -> Unit = {},
     activeSelection: DocumentSelection? = null,
     selectionOffsetBase: Int = positionedElement.charStart,
     markerLabel: String? = (positionedElement.element as? DocumentElement.Paragraph)?.listLabel,
+    onNavigationKey: PrintNavigationKeyHandler? = null,
+    suppressNativeSelection: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     when (val element = positionedElement.element) {
@@ -60,12 +60,12 @@ fun ActivePrintElementEditor(
                 absoluteCaretOffset = caretOffset,
                 canMergeBackward = canMergeBackward,
                 canMergeForward = canMergeForward,
-                selectAllRequested = selectAllRequested,
-                onSelectAllConsumed = onSelectAllConsumed,
                 onPendingFocusConsumed = onPendingFocusConsumed,
                 activeSelection = activeSelection,
                 selectionOffsetBase = selectionOffsetBase,
                 markerLabel = markerLabel,
+                onNavigationKey = onNavigationKey,
+                suppressNativeSelection = suppressNativeSelection,
                 modifier = modifier
             )
         }
@@ -84,73 +84,14 @@ fun ActivePrintElementEditor(
                 absoluteCaretOffset = caretOffset,
                 canMergeBackward = canMergeBackward,
                 canMergeForward = canMergeForward,
-                selectAllRequested = selectAllRequested,
-                onSelectAllConsumed = onSelectAllConsumed,
                 onPendingFocusConsumed = onPendingFocusConsumed,
                 activeSelection = activeSelection,
+                onNavigationKey = onNavigationKey,
+                suppressNativeSelection = suppressNativeSelection,
                 modifier = modifier
             )
         }
 
         else -> Unit
     }
-}
-
-/**
- * Hosts the single in-place editor for the active print element.
- *
- * All document intents arrive as lambdas from [PageView]; this composable only
- * derives merge eligibility from the fragment/heading geometry and mounts the
- * matching editor.
- */
-@Composable
-internal fun PageActiveEditorHost(
-    activeElement: PositionedElement,
-    logicalTextLength: Int,
-    pageScale: Float,
-    unitConverter: UnitConverter,
-    tokens: DocumentColorTokens,
-    isDarkMode: Boolean,
-    caretOffset: Int?,
-    selectAllRequested: Boolean,
-    activeSelection: DocumentSelection?,
-    onCommitParagraph: (TextFieldValue) -> Unit,
-    onCommitHeader: (TextFieldValue) -> Unit,
-    onSelectionChange: (DocumentSelection) -> Unit,
-    onEnterKey: (Int) -> Unit,
-    onBoundaryDelete: (Boolean) -> Unit,
-    onSelectAllConsumed: () -> Unit,
-    onPendingFocusConsumed: () -> Unit
-) {
-    val isLastFragment = !activeElement.isFragment ||
-            activeElement.charEnd == logicalTextLength
-    val canMergeBackward = when (activeElement.element) {
-        is DocumentElement.Paragraph -> activeElement.charStart == 0
-        is DocumentElement.SectionHeader -> true
-        else -> false
-    }
-    val canMergeForward = when (activeElement.element) {
-        is DocumentElement.Paragraph -> isLastFragment
-        is DocumentElement.SectionHeader -> true
-        else -> false
-    }
-    ActivePrintElementEditor(
-        positionedElement = activeElement,
-        pageScale = pageScale,
-        unitConverter = unitConverter,
-        tokens = tokens,
-        isDarkMode = isDarkMode,
-        onCommitParagraph = onCommitParagraph,
-        onCommitHeader = onCommitHeader,
-        onSelectionChange = onSelectionChange,
-        onEnterKey = onEnterKey,
-        onBoundaryDelete = onBoundaryDelete,
-        caretOffset = caretOffset,
-        canMergeBackward = canMergeBackward,
-        canMergeForward = canMergeForward,
-        selectAllRequested = selectAllRequested,
-        onSelectAllConsumed = onSelectAllConsumed,
-        onPendingFocusConsumed = onPendingFocusConsumed,
-        activeSelection = activeSelection
-    )
 }

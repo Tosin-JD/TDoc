@@ -14,7 +14,10 @@ import java.io.File
  * - no production save/autosave/export path round-trips through
  *   [com.tosin.docprocessor.data.writer.common.LegacyDocumentExportAdapter];
  * - editable text surfaces keep using `ThumbTextField` rather than a raw
- *   Compose text field.
+ *   Compose text field;
+ * - TODO10 restored architecture: document-level selection lives in
+ *   `ui/editor/selection/` (registry + controller + platform adapters) and
+ *   is geometry-only — it must never mutate document state.
  */
 class FlatAuthorityAuditTest {
 
@@ -106,13 +109,14 @@ class FlatAuthorityAuditTest {
     }
 
     /**
-     * TODO1: edit mode must not reintroduce custom selection machinery.
-     * Selection is whatever Compose's `BasicTextField`/`SelectionContainer`
-     * provide by default — no overlay handles, gesture controllers, or native
-     * selection-painting views.
+     * TODO1 deleted the first custom selection layer; TODO10 restored
+     * document-level selection properly in `ui/editor/selection/`. The old
+     * TODO1-era tokens must never return — the restored system uses
+     * `SelectionSurfaceRegistry`/`PrintSurfaceRegistry`/
+     * `DocumentSelectionController` instead.
      */
     @Test
-    fun `edit mode contains no custom selection implementation`() {
+    fun `legacy selection implementation tokens stay deleted`() {
         val forbiddenTokens = listOf(
             "SelectionDragController",
             "LocalSelectionDragController",
@@ -127,7 +131,41 @@ class FlatAuthorityAuditTest {
             .filter { file -> forbiddenTokens.any(file.readText()::contains) }
             .map { it.relativePath() }
         assertTrue(
-            "custom selection implementation reintroduced: $offenders",
+            "legacy selection implementation reintroduced: $offenders",
+            offenders.isEmpty()
+        )
+    }
+
+    /**
+     * TODO10 F.2: selection geometry is read-only. Files under
+     * `ui/editor/selection/` and the print selection engine/overlay must not
+     * assign `documentElements` or invoke flat mutation helpers — all
+     * document mutation funnels through `EditorViewModel` commands.
+     */
+    @Test
+    fun `selection geometry code never mutates document state`() {
+        val selectionRoots = listOf(
+            File(root, "com/tosin/docprocessor/ui/editor/selection"),
+            File(root, "com/tosin/docprocessor/ui/editor/layouts/print/PrintSelectionEngine.kt"),
+            File(root, "com/tosin/docprocessor/ui/editor/layouts/print/PageSelectionOverlay.kt"),
+            File(root, "com/tosin/docprocessor/ui/editor/layouts/print/PrintSurfaceProjector.kt")
+        )
+        val offenders = selectionRoots.flatMap { path ->
+            when {
+                path.isDirectory -> path.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+                path.isFile -> listOf(path)
+                else -> emptyList()
+            }
+        }.filter { file ->
+            file.readLines().any { line ->
+                val trimmed = line.trimStart()
+                !trimmed.startsWith("//") && !trimmed.startsWith("*") &&
+                        (Regex("""\bdocumentElements\s*=""").containsMatchIn(line) ||
+                                line.contains("applyMutation("))
+            }
+        }.map { it.relativePath() }
+        assertTrue(
+            "selection geometry mutated document state: $offenders",
             offenders.isEmpty()
         )
     }

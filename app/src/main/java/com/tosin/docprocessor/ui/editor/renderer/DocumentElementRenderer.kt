@@ -22,7 +22,9 @@ public fun DocumentElementRenderer(
     showGridlines: Boolean = true,
     showHiddenText: Boolean = false,
     styleCatalogue: StyleCatalogue? = null,
-    textStyleMapper: DocumentTextStyleMapper = remember { DocumentTextStyleMapper() }
+    textStyleMapper: DocumentTextStyleMapper = remember { DocumentTextStyleMapper() },
+    /** Index of [element] in `documentElements` (selection-surface order, TODO10D). */
+    elementIndex: Int? = null
 ) {
     when (element) {
         is DocumentElement.Paragraph -> ParagraphElementEditor(
@@ -37,13 +39,24 @@ public fun DocumentElementRenderer(
             table = element,
             isEditable = isEditable,
             showGridlines = showGridlines,
-            onSelectCell = { row, col -> viewModel.setActiveTableCell(row, col) },
+            onSelectCell = { row, col -> viewModel.setActiveTableCell(row, col, element.id) },
             activeCell = viewModel.activeTableCell,
-            onActivateCell = { row, col -> viewModel.setActiveTableCell(row, col) },
+            onActivateCell = { row, col -> viewModel.setActiveTableCell(row, col, element.id) },
             onMoveCell = { rowDelta, columnDelta ->
                 viewModel.moveActiveTableCell(rowDelta, columnDelta)
             },
+            onExitTable = { backward -> viewModel.exitTableCell(backward) },
+            onCellTextChange = { row, col, value ->
+                viewModel.updateTableCellValue(element.id, row, col, value)
+            },
+            onCellSelectionChange = { row, col, value ->
+                viewModel.setTableCellSelection(
+                    element.id, row, col,
+                    value.selection.start, value.selection.end
+                )
+            },
             onCellEdit = { row, col, content -> viewModel.updateTableCell(element.id, row, col, content) },
+            elementIndex = elementIndex,
             menuActions = TableContextMenuActions(
                 onInsertRow = { atBeginning -> viewModel.insertTableRow(atBeginning = atBeginning) },
                 onInsertColumn = { atBeginning -> viewModel.insertTableColumn(atBeginning = atBeginning) },

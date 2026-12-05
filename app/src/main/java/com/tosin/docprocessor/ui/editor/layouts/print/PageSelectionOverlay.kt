@@ -1,5 +1,9 @@
 package com.tosin.docprocessor.ui.editor.layouts.print
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -12,6 +16,7 @@ import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.model.layout.PositionedElement
 import com.tosin.docprocessor.domain.model.layout.layout
 import com.tosin.docprocessor.domain.pagination.UnitConverter
+import com.tosin.docprocessor.ui.editor.selection.PrintSurfaceRegistry
 
 /* Canvas decorations painted above the page content. */
 
@@ -23,6 +28,40 @@ internal fun DrawScope.drawSelectionHighlight(rects: List<Rect>, color: Color) {
             topLeft = rect.topLeft,
             size = Size(rect.width, rect.height)
         )
+    }
+}
+
+/**
+ * TODO10C C.4 — draw-only overlay painting per-line selection rects for every
+ * registered print fragment covered by [selection], across all pages.
+ * Rects arrive in root pixels; [origin] is this canvas's root-space origin.
+ * Mounted as a sibling after the page LazyColumn so it draws above page
+ * content; it has no pointer input.
+ */
+@Composable
+internal fun PrintSelectionHighlightLayer(
+    registry: PrintSurfaceRegistry,
+    selection: DocumentSelection?,
+    origin: Offset,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    // Read the version state so geometry changes (scroll/zoom/repagination)
+    // recompose this layer.
+    @Suppress("UNUSED_EXPRESSION")
+    registry.version.value
+    if (selection == null || selection.collapsed) return
+    Canvas(modifier = modifier) {
+        registry.highlightRects(selection).forEach { rect ->
+            drawRect(
+                color = color,
+                topLeft = Offset(rect.left - origin.x, rect.top - origin.y),
+                size = Size(
+                    (rect.right - rect.left).coerceAtLeast(0f),
+                    (rect.bottom - rect.top).coerceAtLeast(0f)
+                )
+            )
+        }
     }
 }
 

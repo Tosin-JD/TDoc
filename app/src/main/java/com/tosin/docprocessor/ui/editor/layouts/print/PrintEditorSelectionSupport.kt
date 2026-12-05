@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -48,13 +49,35 @@ internal fun fieldSelectionFor(
         val range = TextRange(start, end)
         return if (current.selection != range) current.copy(selection = range) else null
     }
-    // A multi-element selection that no longer covers this field collapses
-    // its stale local range rather than leaving a stray highlight behind.
-    if (selection is DocumentSelection.Parts && !current.selection.collapsed) {
+    // Any document selection state that does not project onto this field —
+    // a Range for another element, an uncovered Parts slice, or no selection
+    // at all — collapses a stale local range rather than resurrecting it on
+    // remount/reactivation (TODO10A A.4).
+    if (!current.selection.collapsed) {
         return current.copy(selection = TextRange(current.selection.min))
     }
     return null
 }
+
+/**
+ * Converts [PositionedElement.bounds] components (page points) into the
+ * renderer's pixel space — the same space [PrintSelectionEngine.highlightRects]
+ * and the block painters draw into (TODO10A A.3). Takes primitives so the
+ * conversion stays unit-testable (android.graphics.RectF is stubbed under
+ * local unit tests).
+ */
+internal fun elementBoundsToPxRect(
+    leftPt: Float,
+    topPt: Float,
+    rightPt: Float,
+    bottomPt: Float,
+    ptToPx: (Float) -> Float
+): Rect = Rect(
+    left = ptToPx(leftPt),
+    top = ptToPx(topPt),
+    right = ptToPx(rightPt),
+    bottom = ptToPx(bottomPt)
+)
 
 /** Box placement shared by paragraph fragments and headings. */
 @Composable

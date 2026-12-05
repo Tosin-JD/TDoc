@@ -265,7 +265,8 @@ class TextEdits(
                     TextSpanPolicy.length(spans)
                 }
                 spans = TextSpanPolicy.insertText(spans, caret, normalized)
-                commitSpansUpdate(elementId, spans, "paste")
+                // Paste is a discrete edit, not a typing burst: never coalesce.
+                commitSpansUpdate(elementId, spans, "paste", coalesceKey = null)
                 focusCaretAt(elementId, caret + normalized.length, DocumentSelection.Kind.PARAGRAPH_TEXT)
             }
 
@@ -281,7 +282,10 @@ class TextEdits(
                 val to = if (hasSelection) selection.max.coerceIn(caret, contentLength) else caret
                 var merged = TextSpanPolicy.removeRange(contentSpans, caret, to)
                 merged = TextSpanPolicy.insertText(merged, caret, normalized)
-                commitSpansUpdate(elementId, merged, "paste", refreshOutline = true)
+                commitSpansUpdate(
+                    elementId, merged, "paste",
+                    refreshOutline = true, coalesceKey = null
+                )
                 focusCaretAt(elementId, caret + normalized.length, DocumentSelection.Kind.HEADING_TEXT)
             }
 
@@ -340,8 +344,14 @@ class TextEdits(
         elementId: String,
         spans: List<TextSpan>,
         label: String,
-        refreshOutline: Boolean = false
+        refreshOutline: Boolean = false,
+        coalesceKey: String? = "text:$elementId"
     ) {
-        session.commitRichSpanUpdates(label, mapOf(elementId to spans), refreshOutline)
+        session.commitRichSpanUpdates(
+            label,
+            mapOf(elementId to spans),
+            refreshOutline,
+            coalesceKey
+        )
     }
 }

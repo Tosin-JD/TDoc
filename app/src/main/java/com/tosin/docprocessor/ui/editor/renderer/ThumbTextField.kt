@@ -37,7 +37,13 @@ fun ThumbTextField(
     onFocusChanged: ((Boolean) -> Unit)? = null,
     onSelectAll: (() -> Unit)? = null,
     caretColorOverride: Color? = null,
-    onTextLayout: ((TextLayoutResult) -> Unit)? = null
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    /**
+     * TODO10B B.8: first shot at arrow/Home/End keys for document-level
+     * boundary navigation. Return true when handled; false falls through
+     * to the field's native handling unchanged.
+     */
+    onNavigationKey: ((key: Key, shiftPressed: Boolean, ctrlOrMetaPressed: Boolean) -> Boolean)? = null
 ) {
     Box(
         modifier = modifier
@@ -59,6 +65,17 @@ fun ThumbTextField(
                 .fillMaxSize()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (onNavigationKey != null &&
+                        com.tosin.docprocessor.ui.editor.selection
+                            .DocumentCaretNavigator.isNavigationKey(event.key) &&
+                        onNavigationKey(
+                            event.key,
+                            event.isShiftPressed,
+                            event.isCtrlPressed || event.isMetaPressed
+                        )
+                    ) {
+                        return@onPreviewKeyEvent true
+                    }
                     when (event.key) {
                         Key.Enter -> {
                             if (event.isShiftPressed) false else onEnterKey?.invoke(value) == true

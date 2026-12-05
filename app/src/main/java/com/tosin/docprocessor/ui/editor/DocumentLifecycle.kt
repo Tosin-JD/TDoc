@@ -207,7 +207,6 @@ class DocumentLifecycle(
                         activeSelection = null,
                         pendingFocusElementId = null,
                         pendingFocusOffset = 0,
-                        pendingSelectAllElementId = null,
                         errorMessage = null,
                         hasUnsavedChanges = false
                     )

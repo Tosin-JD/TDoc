@@ -17,9 +17,10 @@
   (`MobileContentPolicy`, `print/PrintLayoutWysiwyg*` tests exist).
   `MobileLayout`/`MobileCanvasLayout` host per-paragraph `ThumbTextField`s;
   print fragment editors are `ThumbTextField`s too.
-- Selection in edit mode is the Compose default inside each `ThumbTextField`
-  (caret, highlight, drag handles). There is no custom selection overlay or
-  gesture controller — see [selection architecture](../architecture/selection.md).
+- Selection in edit mode is document-level (TODO10): per-surface
+  registries (`ui/editor/selection/`) feed `DocumentSelectionController`,
+  and each `ThumbTextField` mirrors its local selection into
+  `activeSelection` — see [selection architecture](../architecture/selection.md).
 - `ui/components/` — formatting sheets, toolbars, table/picture/object widgets,
   dialogs (`EditorToolbar`, `FormattingToolbar`, `CharacterFormatSheet`,
   `ParagraphFormatSheet`, `TableWidget`, `DocumentImage`, `EquationView`, …).
@@ -39,13 +40,17 @@
 
 ## Selection
 
-Editable blocks remain separate `ThumbTextField`s and selection is the
-Compose default inside each field — there is no cross-block selection
-machinery (removed in TODO1):
+Editable blocks remain separate `ThumbTextField`s; document-level
+selection (drag, shift+arrow, select-all, cross-block and cross-page)
+is provided by the restored TODO10 layer — `ui/editor/selection/`
+registries + `DocumentSelectionController` + per-platform adapters:
 
-- `DocumentSelection` / `activeSelection` remains the document-level
-  selection model consumed by copy/cut/format commands and the selection
-  toolbar; each field mirrors its local selection into it.
+- `DocumentSelection` / `activeSelection` is the document-level selection
+  model consumed by copy/cut/format commands and the selection toolbar.
+- Mobile surfaces register Compose `TextLayoutResult` geometry
+  (`SelectionSurfaceRegistry`); print fragments register `StaticLayout`
+  metrics (`PrintSurfaceRegistry`). Cell text has its own
+  `TableCellRange` state with arbitration in `SelectionCommands`.
 - Preview mode is untouched: `SelectionContainer` still owns read-only
   selection across sibling blocks.
 

@@ -12,6 +12,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.tosin.docprocessor.domain.editor.InsertObjectKind
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.model.layout.PageModel
+import com.tosin.docprocessor.domain.model.layout.PositionedElement
 
 /**
  * Pointer gestures for a print page: tap-to-edit, drag-to-insert an object,
@@ -40,6 +41,17 @@ internal fun Offset.toPagePt(displayScale: Float, pxPerPt: Float): Offset = Offs
 )
 
 /**
+ * A tap that landed on editable page text (TODO10A A.2): the positioned
+ * fragment plus the offset inside its `StaticLayout`/field text. A null
+ * [layoutTextOffset] means the tap hit element bounds without a retained
+ * layout (e.g. an empty paragraph) — the caret falls back to the end.
+ */
+internal data class PrintTapTarget(
+    val positionedElement: PositionedElement,
+    val layoutTextOffset: Int?
+)
+
+/**
  * Installs all page gestures on the canvas surface.
  *
  * State stays in [ShapeDragState] so the composable itself remains stateless
@@ -53,7 +65,7 @@ internal fun Modifier.pageGestures(
     pendingObjectKind: InsertObjectKind?,
     selectionEngine: PrintSelectionEngine,
     shapeDrag: ShapeDragState,
-    onEditElement: (String?) -> Unit,
+    onEditElement: (PrintTapTarget?) -> Unit,
     onInsertObject: (
         kind: InsertObjectKind,
         leftPoints: Double,
@@ -67,12 +79,25 @@ internal fun Modifier.pageGestures(
         detectTapGestures(
             onTap = { tapOffset ->
                 val tapPt = tapOffset.toPagePt(displayScale, pxPerPt)
-                val hit = pageModel.elements.find { elem ->
-                    (elem.element is DocumentElement.Paragraph ||
-                        elem.element is DocumentElement.SectionHeader) &&
-                        elem.bounds.contains(tapPt.x, tapPt.y)
+                val textElements = pageModel.elements.filter {
+                    it.element is DocumentElement.Paragraph ||
+                            it.element is DocumentElement.SectionHeader
                 }
-                onEditElement(hit?.elementId)
+                // Offset-accurate hit test against the retained StaticLayouts;
+                // only body text elements are candidates so story blocks can
+                // never become edit targets (TODO10A A.2).
+                val hit = selectionEngine.hitTestIn(textElements, tapPt.x, tapPt.y)
+                if (hit != null) {
+                    onEditElement(PrintTapTarget(hit.element, hit.offset))
+                } else {
+                    // Elements without a retained layout (e.g. empty
+                    // paragraphs) keep the legacy bounds hit: activate with no
+                    // offset so the caret lands at the end.
+                    val boundsHit = textElements.lastOrNull {
+                        it.bounds.contains(tapPt.x, tapPt.y)
+                    }
+                    onEditElement(boundsHit?.let { PrintTapTarget(it, null) })
+                }
             }
         )
     }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.TextFieldValue
 import com.tosin.docprocessor.domain.model.DocumentElement
 import com.tosin.docprocessor.domain.typography.TypographyMode
 import com.tosin.docprocessor.ui.components.TableWidget
@@ -19,7 +20,15 @@ import com.tosin.docprocessor.ui.components.TableWidget
  *   null when no cell owns the IME.
  * @param onActivateCell raised when the user taps a cell; the caller makes it
  *   [activeCell] so the cell editor mounts over it.
- * @param onCellTextChange commits new plain text for a cell.
+ * @param onCellEdit commits new plain text for a cell (activation path).
+ * @param onCellTextChange commits the active cell field's full
+ *   [TextFieldValue] (TODO10D D.4 — carries caret offset + IME composition).
+ * @param onCellSelectionChange reports the active cell field's selection
+ *   (TODO10D D.3).
+ * @param onMoveCell moves the active cell by a grid step; returns false at
+ *   the grid edge so the editor can escape the table (TODO10D D.6).
+ * @param onExitTable escapes to the adjacent document element (grid edge).
+ * @param elementIndex index of the table in `documentElements` (surface order).
  */
 @Composable
 public fun TableElementEditor(
@@ -33,7 +42,11 @@ public fun TableElementEditor(
     typographyMode: TypographyMode = TypographyMode.MOBILE_REFLOW,
     activeCell: Pair<Int, Int>? = null,
     onActivateCell: (row: Int, col: Int) -> Unit = { _, _ -> },
-    onMoveCell: (rowDelta: Int, columnDelta: Int) -> Unit = { _, _ -> }
+    onMoveCell: (rowDelta: Int, columnDelta: Int) -> Boolean = { _, _ -> false },
+    onExitTable: (backward: Boolean) -> Unit = {},
+    onCellTextChange: (row: Int, col: Int, value: TextFieldValue) -> Unit = { _, _, _ -> },
+    onCellSelectionChange: (row: Int, col: Int, value: TextFieldValue) -> Unit = { _, _, _ -> },
+    elementIndex: Int? = null
 ) {
     Box(modifier = modifier) {
         val cell = activeCell?.takeIf { isEditable }
@@ -43,6 +56,7 @@ public fun TableElementEditor(
             isEditable = isEditable,
             typographyMode = typographyMode,
             activeCell = cell,
+            elementIndex = elementIndex,
             cellEditor = if (cell != null) {
                 { row, column ->
                     // The cell editor replaces only the active cell's painted
@@ -53,10 +67,11 @@ public fun TableElementEditor(
                         row = row,
                         column = column,
                         onActivate = { onSelectCell(row, column) },
-                        onTextChange = { text ->
-                            onCellEdit(row, column, AnnotatedString(text))
-                        },
-                        onMoveCell = onMoveCell
+                        onTextChange = { value -> onCellTextChange(row, column, value) },
+                        onSelectionChange = { value -> onCellSelectionChange(row, column, value) },
+                        onMoveCell = onMoveCell,
+                        onExitTable = onExitTable,
+                        elementIndex = elementIndex
                     )
                 }
             } else {

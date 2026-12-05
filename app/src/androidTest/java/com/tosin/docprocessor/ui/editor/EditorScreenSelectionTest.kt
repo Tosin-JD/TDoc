@@ -200,7 +200,10 @@ class EditorScreenSelectionTest : EditorScreenTestSupport() {
         composeTestRule.waitUntil(timeoutMillis = 5_000) {
             viewModel.uiState.value.editorMode == EditorMode.EDIT
         }
-        composeTestRule.onNodeWithText("Hello").performTouchInput { longClick() }
+        // TODO10B: inactive paragraphs paint via Canvas (no semantics text
+        // node); the selection surface is the tagged paragraph row.
+        composeTestRule.onNodeWithTag("mobile-paragraph-${viewModel.documentElements[0].id}")
+            .performTouchInput { longClick() }
         composeTestRule.waitUntil(timeoutMillis = 5_000) {
             val selection = viewModel.uiState.value.activeSelection
             selection != null && !selection.collapsed

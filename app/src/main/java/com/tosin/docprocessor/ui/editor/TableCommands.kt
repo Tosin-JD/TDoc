@@ -1,5 +1,8 @@
 package com.tosin.docprocessor.ui.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.AnnotatedString
 import com.tosin.docprocessor.data.parser.internal.models.TextSpan
 import com.tosin.docprocessor.domain.document.model.StableNodeId
@@ -31,17 +34,33 @@ import com.tosin.docprocessor.ui.editor.renderer.AnnotatedStringMappers
 class TableCommands(
     private val session: EditorSession
 ) {
-    /** Grid coordinates of the cell the user last interacted with, if any. */
-    var activeTableCell: Pair<Int, Int>? = null
+    /**
+     * Grid coordinates of the cell the user last interacted with, if any.
+     * TODO10D D.3: Compose state (was a plain var) so activating an
+     * *unchanged* cell still recomposes the table editor and toolbar.
+     */
+    var activeTableCell: Pair<Int, Int>? by mutableStateOf(null)
         private set
 
-    fun setActiveTableCell(row: Int, col: Int) {
+    /** Id of the [DocumentElement.Table] owning [activeTableCell], if known. */
+    var activeTableId: String? by mutableStateOf(null)
+        private set
+
+    fun setActiveTableCell(row: Int, col: Int, tableId: String? = null) {
         activeTableCell = row to col
+        if (tableId != null) activeTableId = tableId
     }
 
     private fun activeTableIndex(): Int? {
         val cell = activeTableCell ?: return null
-        val index = session.documentElements.indexOfFirst { it is DocumentElement.Table }
+        val byId = activeTableId?.let { id ->
+            session.documentElements.indexOfFirst { it.id == id }
+        } ?: -1
+        val index = if (byId >= 0) {
+            byId
+        } else {
+            session.documentElements.indexOfFirst { it is DocumentElement.Table }
+        }
         return index.takeIf { it >= 0 && cell.first >= 0 }
     }
 
@@ -70,7 +89,7 @@ class TableCommands(
             .allBlocks(session.richDocumentStore.document)
             .firstOrNull {
                 it.id.value == tableId &&
-                    it.block is com.tosin.docprocessor.domain.document.model.BlockNode.Table
+                        it.block is com.tosin.docprocessor.domain.document.model.BlockNode.Table
             }
             ?.id
 
@@ -114,7 +133,11 @@ class TableCommands(
         val cell = activeTableCell
         val at = rowIndex ?: cell?.first?.let { if (atBeginning) it else it + 1 }
         ?: if (atBeginning) 0 else Int.MAX_VALUE
-        session.commitProjectedTransform("insert table row", DocumentEditCommands.insertTableRow(session.documentElements, index, at, atBeginning), refreshOutline = true)
+        session.commitProjectedTransform(
+            "insert table row",
+            DocumentEditCommands.insertTableRow(session.documentElements, index, at, atBeginning),
+            refreshOutline = true
+        )
     }
 
     fun insertTableColumn(columnIndex: Int? = null, atBeginning: Boolean = false) {
@@ -122,21 +145,33 @@ class TableCommands(
         val index = activeTableIndex() ?: return
         val cell = activeTableCell
         val at = columnIndex ?: cell?.second?.let { if (atBeginning) it else it + 1 }
-        session.commitProjectedTransform("insert table column", DocumentEditCommands.insertTableColumn(session.documentElements, index, at, atBeginning), refreshOutline = true)
+        session.commitProjectedTransform(
+            "insert table column",
+            DocumentEditCommands.insertTableColumn(session.documentElements, index, at, atBeginning),
+            refreshOutline = true
+        )
     }
 
     fun deleteTableRow(rowIndex: Int? = null) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
         val row = rowIndex ?: activeTableCell?.first ?: return
-        session.commitProjectedTransform("delete table row", DocumentEditCommands.deleteTableRow(session.documentElements, index, row), refreshOutline = true)
+        session.commitProjectedTransform(
+            "delete table row",
+            DocumentEditCommands.deleteTableRow(session.documentElements, index, row),
+            refreshOutline = true
+        )
     }
 
     fun deleteTableColumn(columnIndex: Int? = null) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
         val col = columnIndex ?: activeTableCell?.second ?: return
-        session.commitProjectedTransform("delete table column", DocumentEditCommands.deleteTableColumn(session.documentElements, index, col), refreshOutline = true)
+        session.commitProjectedTransform(
+            "delete table column",
+            DocumentEditCommands.deleteTableColumn(session.documentElements, index, col),
+            refreshOutline = true
+        )
     }
 
     fun mergeCellsHorizontally(row: Int? = null, col: Int? = null) {
@@ -151,7 +186,11 @@ class TableCommands(
                 MergeRichTableCells(rich.second, r, c, r, c + 1)
             )
         ) return
-        session.commitProjectedTransform("merge cells horizontally", DocumentEditCommands.mergeCellsHorizontally(session.documentElements, index, r, c), refreshOutline = true)
+        session.commitProjectedTransform(
+            "merge cells horizontally",
+            DocumentEditCommands.mergeCellsHorizontally(session.documentElements, index, r, c),
+            refreshOutline = true
+        )
     }
 
     fun mergeCellsVertically(row: Int? = null, col: Int? = null) {
@@ -164,7 +203,11 @@ class TableCommands(
                 MergeRichTableCells(rich.second, r, c, r + 1, c)
             )
         ) return
-        session.commitProjectedTransform("merge cells vertically", DocumentEditCommands.mergeCellsVertically(session.documentElements, index, r, c), refreshOutline = true)
+        session.commitProjectedTransform(
+            "merge cells vertically",
+            DocumentEditCommands.mergeCellsVertically(session.documentElements, index, r, c),
+            refreshOutline = true
+        )
     }
 
     fun splitCell(row: Int? = null, col: Int? = null) {
@@ -175,7 +218,11 @@ class TableCommands(
         if (rich != null &&
             commitRichTableOperation("split cell", SplitRichTableCell(rich.second, r, c))
         ) return
-        session.commitProjectedTransform("split cell", DocumentEditCommands.splitCell(session.documentElements, index, r, c), refreshOutline = true)
+        session.commitProjectedTransform(
+            "split cell",
+            DocumentEditCommands.splitCell(session.documentElements, index, r, c),
+            refreshOutline = true
+        )
     }
 
     /** Repeats (or stops repeating) [rowIndex] as a header row on every page. */
@@ -208,58 +255,100 @@ class TableCommands(
     fun sortTable(columnIndex: Int, ascending: Boolean) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
-        session.commitProjectedTransform("sort table rows", DocumentEditCommands.sortTableRows(session.documentElements, index, columnIndex, ascending), refreshOutline = true)
+        session.commitProjectedTransform(
+            "sort table rows",
+            DocumentEditCommands.sortTableRows(session.documentElements, index, columnIndex, ascending),
+            refreshOutline = true
+        )
     }
 
     fun setTableCellAlignment(align: TextAlignment) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
         val (r, c) = activeCellCoords()
-        session.commitProjectedTransform("set cell alignment", DocumentEditCommands.setTableCellAlignment(session.documentElements, index, r, c, align), refreshOutline = true)
+        session.commitProjectedTransform(
+            "set cell alignment",
+            DocumentEditCommands.setTableCellAlignment(session.documentElements, index, r, c, align),
+            refreshOutline = true
+        )
     }
 
     fun setTableCellVerticalAlign(align: VerticalCellAlign) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
         val (r, c) = activeCellCoords()
-        session.commitProjectedTransform("set cell vertical alignment", DocumentEditCommands.setTableCellVerticalAlign(session.documentElements, index, r, c, align), refreshOutline = true)
+        session.commitProjectedTransform(
+            "set cell vertical alignment",
+            DocumentEditCommands.setTableCellVerticalAlign(session.documentElements, index, r, c, align),
+            refreshOutline = true
+        )
     }
 
     fun setTableCellTextWrap(nowrap: Boolean) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
         val (r, c) = activeCellCoords()
-        session.commitProjectedTransform("set cell text wrap", DocumentEditCommands.setTableCellTextWrap(session.documentElements, index, r, c, if (nowrap) "nowrap" else null), refreshOutline = true)
+        session.commitProjectedTransform(
+            "set cell text wrap",
+            DocumentEditCommands.setTableCellTextWrap(
+                session.documentElements,
+                index,
+                r,
+                c,
+                if (nowrap) "nowrap" else null
+            ),
+            refreshOutline = true
+        )
     }
 
     fun setTableAlignment(align: TextAlignment) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
-        session.commitProjectedTransform("set table alignment", DocumentEditCommands.setTableAlignment(session.documentElements, index, align), refreshOutline = true)
+        session.commitProjectedTransform(
+            "set table alignment",
+            DocumentEditCommands.setTableAlignment(session.documentElements, index, align),
+            refreshOutline = true
+        )
     }
 
     fun setTableAnchorKind(kind: TableAnchorKind) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
-        session.commitProjectedTransform("set table anchor", DocumentEditCommands.setTableAnchorKind(session.documentElements, index, kind), refreshOutline = true)
+        session.commitProjectedTransform(
+            "set table anchor",
+            DocumentEditCommands.setTableAnchorKind(session.documentElements, index, kind),
+            refreshOutline = true
+        )
     }
 
     fun setTableAnchorPosition(position: TablePosition) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
-        session.commitProjectedTransform("set table position", DocumentEditCommands.setTableAnchorPosition(session.documentElements, index, position), refreshOutline = true)
+        session.commitProjectedTransform(
+            "set table position",
+            DocumentEditCommands.setTableAnchorPosition(session.documentElements, index, position),
+            refreshOutline = true
+        )
     }
 
     fun setTableCaption(caption: String?) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
-        session.commitProjectedTransform("set table caption", DocumentEditCommands.setTableCaption(session.documentElements, index, caption), refreshOutline = true)
+        session.commitProjectedTransform(
+            "set table caption",
+            DocumentEditCommands.setTableCaption(session.documentElements, index, caption),
+            refreshOutline = true
+        )
     }
 
     fun setTableDescription(description: String?) {
         if (!session.canEditBlocks()) return
         val index = activeTableIndex() ?: return
-        session.commitProjectedTransform("set table description", DocumentEditCommands.setTableDescription(session.documentElements, index, description), refreshOutline = true)
+        session.commitProjectedTransform(
+            "set table description",
+            DocumentEditCommands.setTableDescription(session.documentElements, index, description),
+            refreshOutline = true
+        )
     }
 
     /**
@@ -295,9 +384,34 @@ class TableCommands(
     /** Clears the active cell (e.g. after leaving the table). */
     fun clearActiveTableCell() {
         activeTableCell = null
+        activeTableId = null
     }
 
-    fun updateTableCell(tableId: String, row: Int, col: Int, newContent: AnnotatedString) {
+    /**
+     * Commits edited cell content (TODO10D D.4).
+     *
+     * [newContent] is treated as an input event, not a style source —
+     * [AnnotatedStringMappers.toTextSpans] diffs its plain text against the
+     * cell's visible span projection, preserves untouched runs verbatim and
+     * lets inserted text inherit the caret run's style plus any armed
+     * collapsed-caret format ([EditorSession.pendingCharacterFormat]).
+     * Cell surfaces always render hidden runs (matching `CellText`), so the
+     * default `showHiddenText = true` keeps field offsets aligned.
+     *
+     * @param caretOffset field-coordinate caret/selection end; disambiguates
+     *   repeated characters in the diff.
+     * @param isComposing IME composition update — never consumes the pending
+     *   collapsed-caret format (mirrors `TextEdits.updateParagraph`).
+     */
+    fun updateTableCell(
+        tableId: String,
+        row: Int,
+        col: Int,
+        newContent: AnnotatedString,
+        caretOffset: Int? = null,
+        isComposing: Boolean = false,
+        showHiddenText: Boolean = true
+    ) {
         if (!session.canEditBlocks()) return
         val index = session.documentElements.indexOfFirst { it.id == tableId }
         if (index < 0) return
@@ -305,10 +419,23 @@ class TableCommands(
         val originalSpans = TableCellEditPolicy.spansForGridCell(table, row, col) ?: return
         val newSpans = AnnotatedStringMappers.toTextSpans(
             annotatedString = newContent,
-            originalSpans = originalSpans.ifEmpty { listOf(TextSpan("")) }
+            originalSpans = originalSpans.ifEmpty { listOf(TextSpan("")) },
+            caretOffset = caretOffset,
+            pendingPatch = session.pendingCharacterFormat,
+            pendingClearFormatting = session.pendingClearFormatting,
+            showHiddenText = showHiddenText
         )
         val updated = TableCellEditPolicy.updateGridCellSpans(table, row, col, newSpans) ?: return
-        if (updated == table) return
-        session.commitProjectedTransform("edit table cell", session.documentElements.toMutableList().also { it[index] = updated })
+        if (updated != table) {
+            // Per-cell coalescing key: consecutive edits inside one cell merge
+            // into a single undo step while edits in other cells stay separate
+            // (TODO10A A.6).
+            session.commitProjectedTransform(
+                "edit table cell",
+                session.documentElements.toMutableList().also { it[index] = updated },
+                coalesceKey = "cell:$tableId:$row:$col"
+            )
+        }
+        if (!isComposing) session.clearPendingCharacterFormat()
     }
 }

@@ -1,8 +1,11 @@
 package com.tosin.docprocessor.ui.editor.layouts.print
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,7 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -47,14 +52,18 @@ internal fun ActiveHeaderEditor(
     absoluteCaretOffset: Int? = null,
     canMergeBackward: Boolean = true,
     canMergeForward: Boolean = true,
-    selectAllRequested: Boolean = false,
-    onSelectAllConsumed: () -> Unit = {},
     onPendingFocusConsumed: () -> Unit = {},
     activeSelection: DocumentSelection? = null,
+    onNavigationKey: PrintNavigationKeyHandler? = null,
+    suppressNativeSelection: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val initialCaret = (absoluteCaretOffset ?: header.text.length).coerceIn(0, header.text.length)
-    var textFieldValue by remember(header.id) {
+    // Key field state on the per-layout-pass fragment identity, not the
+    // element id, so a re-fragmented heading remounts with fresh state
+    // (TODO10A A.1).
+    val fragmentKey = PrintFragmentResolver.key(positionedElement)
+    var textFieldValue by remember(fragmentKey) {
         mutableStateOf(
             TextFieldValue(
                 text = header.text,
@@ -65,7 +74,7 @@ internal fun ActiveHeaderEditor(
 
     // Resync when the heading text changes without a remount (merge into the
     // heading being edited keeps its id); skip during IME composition.
-    LaunchedEffect(header.text) {
+    LaunchedEffect(fragmentKey, header.text) {
         if (textFieldValue.composition == null && textFieldValue.text != header.text) {
             val caret = (absoluteCaretOffset ?: textFieldValue.selection.end)
                 .coerceIn(0, header.text.length)
@@ -87,7 +96,7 @@ internal fun ActiveHeaderEditor(
     }
 
     // WF-C12/C13: reflect document-level selections as this field's slice.
-    LaunchedEffect(activeSelection) {
+    LaunchedEffect(activeSelection, fragmentKey) {
         fieldSelectionFor(
             selection = activeSelection,
             elementId = positionedElement.logicalElementId,
@@ -98,7 +107,7 @@ internal fun ActiveHeaderEditor(
 
     // Applies a one-shot pending caret (split/merge/paste/delete) exactly
     // once, then releases it so later edits are not snapped back.
-    LaunchedEffect(absoluteCaretOffset) {
+    LaunchedEffect(absoluteCaretOffset, fragmentKey) {
         if (absoluteCaretOffset != null) {
             val local = absoluteCaretOffset.coerceIn(0, textFieldValue.text.length)
             if (textFieldValue.selection != TextRange(local)) {
@@ -108,17 +117,41 @@ internal fun ActiveHeaderEditor(
         }
     }
 
-    LaunchedEffect(selectAllRequested) {
-        if (selectAllRequested) {
-            textFieldValue = textFieldValue.copy(
-                selection = TextRange(0, textFieldValue.text.length)
-            )
-            reportSelection(textFieldValue)
-            onSelectAllConsumed()
+    val selectionCallback: (TextFieldValue) -> Unit = { reportSelection(it) }
+
+    // TODO10C C.7: fragment-aware arrow/Home/End navigation (headings never
+    // fragment, but share the element-boundary path with paragraphs).
+    var fieldLayout by remember(fragmentKey) { mutableStateOf<TextLayoutResult?>(null) }
+    val navigationKeyHandler: ((Key, Boolean, Boolean) -> Boolean)? =
+        onNavigationKey?.let { handler ->
+            { key, shift, ctrlMeta ->
+                val caret = textFieldValue.selection.end
+                    .coerceIn(0, textFieldValue.text.length)
+                val line = fieldLayout?.getLineForOffset(caret)
+                handler.onNavigationKey(
+                    key = key,
+                    shiftPressed = shift,
+                    ctrlOrMetaPressed = ctrlMeta,
+                    caretOffset = caret,
+                    selectionCollapsed = textFieldValue.selection.collapsed,
+                    isFirstLine = line == 0,
+                    isLastLine = fieldLayout != null && line == fieldLayout!!.lineCount - 1
+                )
+            }
         }
+
+    // TODO10C C.4/B.6: overlay-owned selections suppress the native highlight.
+    val fieldColors = if (suppressNativeSelection) {
+        remember {
+            TextSelectionColors(
+                handleColor = Color.Transparent,
+                backgroundColor = Color.Transparent
+            )
+        }
+    } else {
+        LocalTextSelectionColors.current
     }
 
-    val selectionCallback: (TextFieldValue) -> Unit = { reportSelection(it) }
     val enterCallback: (TextFieldValue) -> Boolean = { value ->
         onEnterKey(value.selection.end)
         true
@@ -139,7 +172,7 @@ internal fun ActiveHeaderEditor(
     }
 
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(header.id) {
+    LaunchedEffect(fragmentKey) {
         focusRequester.requestFocus()
     }
 
@@ -159,29 +192,33 @@ internal fun ActiveHeaderEditor(
             modifier = modifier
         )
     ) {
-        ThumbTextField(
-            value = textFieldValue,
-            onValueChange = { newValue ->
-                textFieldValue = newValue
-                onCommitText(newValue)
-            },
-            onSelectionChange = selectionCallback,
-            onEnterKey = enterCallback,
-            onBoundaryDelete = deleteCallback,
-            modifier = Modifier.matchParentSize().focusRequester(focusRequester),
-            textStyle = TextStyle(
-                fontSize = scaledFontSize,
-                lineHeight = scaledLineHeight,
-                fontWeight = FontWeight.Bold,
-                color = Color(tokens.contentText),
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                lineHeightStyle = LineHeightStyle(
-                    alignment = LineHeightStyle.Alignment.Proportional,
-                    trim = LineHeightStyle.Trim.None
-                )
-            ),
-            cursorColor = MaterialTheme.colorScheme.primary,
-            decorationBox = { innerTextField -> innerTextField() },
-        )
+        CompositionLocalProvider(LocalTextSelectionColors provides fieldColors) {
+            ThumbTextField(
+                value = textFieldValue,
+                onValueChange = { newValue ->
+                    textFieldValue = newValue
+                    onCommitText(newValue)
+                },
+                onSelectionChange = selectionCallback,
+                onEnterKey = enterCallback,
+                onBoundaryDelete = deleteCallback,
+                onNavigationKey = navigationKeyHandler,
+                onTextLayout = { fieldLayout = it },
+                modifier = Modifier.matchParentSize().focusRequester(focusRequester),
+                textStyle = TextStyle(
+                    fontSize = scaledFontSize,
+                    lineHeight = scaledLineHeight,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(tokens.contentText),
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Proportional,
+                        trim = LineHeightStyle.Trim.None
+                    )
+                ),
+                cursorColor = MaterialTheme.colorScheme.primary,
+                decorationBox = { innerTextField -> innerTextField() },
+            )
+        }
     }
 }

@@ -42,11 +42,12 @@ abstract class EditorScreenTestSupport {
         readOnly: Boolean = false,
         withDiagnostics: Boolean = false,
         clipboardGateway: ClipboardGateway? = null,
+        content: List<DocumentElement>? = null,
         onClose: () -> Unit = {}
     ): EditorViewModel {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val viewModel = EditorViewModel(
-            documentRepository = FakeDocumentRepository(readOnly, withDiagnostics),
+            documentRepository = FakeDocumentRepository(readOnly, withDiagnostics, content),
             recentFileDao = FakeRecentFileDao(),
             exportAdapter = LegacyDocumentExportAdapter(),
             templateProvider = object : TemplateProvider {
@@ -108,11 +109,12 @@ internal class FakeRecentFileDao : RecentFileDao {
 
 internal class FakeDocumentRepository(
     private val readOnly: Boolean,
-    private val withDiagnostics: Boolean
+    private val withDiagnostics: Boolean,
+    private val contentOverride: List<DocumentElement>? = null
 ) : DocumentRepository {
     override suspend fun readDocumentFromUri(uri: Uri): ParseResult = ParseResult(
         document = ParsedDocument(sourceFormat = SourceFormat.DOCX),
-        content = listOf(
+        content = contentOverride ?: listOf(
             DocumentElement.Paragraph(spans = listOf(TextSpan("Hello"))),
             DocumentElement.SectionHeader(id = "h1", text = "Heading", level = 1)
         ),

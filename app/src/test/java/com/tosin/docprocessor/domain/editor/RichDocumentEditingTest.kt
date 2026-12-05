@@ -142,8 +142,9 @@ class RichDocumentEditingTest {
         assertTrue(result is DocumentEditResult.Success)
         val success = result as DocumentEditResult.Success
         assertEquals(1, success.document.blocks.size)
-        assertEquals("helloworld", (success.document.blocks.single() as BlockNode.Paragraph)
-            .inlines.joinToString("") { (it as InlineNode.Text).text })
+        assertEquals(
+            "helloworld", (success.document.blocks.single() as BlockNode.Paragraph)
+                .inlines.joinToString("") { (it as InlineNode.Text).text })
         assertEquals(5, success.caret?.utf16Offset)
     }
 
@@ -248,15 +249,21 @@ class RichDocumentEditingTest {
             coalesceWindowMs = 700L,
             now = { now.get() }
         )
-        val before = ParsedDocument(blocks = listOf(
-            BlockNode.Paragraph(inlines = listOf(InlineNode.Text("a")))
-        ))
-        val middle = ParsedDocument(blocks = listOf(
-            BlockNode.Paragraph(inlines = listOf(InlineNode.Text("ab")))
-        ))
-        val after = ParsedDocument(blocks = listOf(
-            BlockNode.Paragraph(inlines = listOf(InlineNode.Text("abc")))
-        ))
+        val before = ParsedDocument(
+            blocks = listOf(
+                BlockNode.Paragraph(inlines = listOf(InlineNode.Text("a")))
+            )
+        )
+        val middle = ParsedDocument(
+            blocks = listOf(
+                BlockNode.Paragraph(inlines = listOf(InlineNode.Text("ab")))
+            )
+        )
+        val after = ParsedDocument(
+            blocks = listOf(
+                BlockNode.Paragraph(inlines = listOf(InlineNode.Text("abc")))
+            )
+        )
         val first = DocumentTransaction(
             id = TransactionId("type-a"),
             revisionBefore = DocumentRevision(1),
@@ -271,9 +278,69 @@ class RichDocumentEditingTest {
         history.record(middle, after, second)
 
         val entry = history.undo()
-        assertEquals("a", ((entry?.before?.blocks?.single() as BlockNode.Paragraph)
-            .inlines.single() as InlineNode.Text).text)
-        assertEquals("abc", ((entry?.after?.blocks?.single() as BlockNode.Paragraph)
-            .inlines.single() as InlineNode.Text).text)
+        assertEquals(
+            "a", ((entry?.before?.blocks?.single() as BlockNode.Paragraph)
+                .inlines.single() as InlineNode.Text).text
+        )
+        assertEquals(
+            "abc", ((entry?.after?.blocks?.single() as BlockNode.Paragraph)
+                .inlines.single() as InlineNode.Text).text
+        )
+    }
+
+    // --- TODO10A A.6: coalesceKey plumbing through replaceWithHistory ---
+
+    private fun docWithText(text: String) = ParsedDocument(
+        blocks = listOf(
+            BlockNode.Paragraph(inlines = listOf(InlineNode.Text(text)))
+        )
+    )
+
+    private fun ParsedDocument.singleText(): String =
+        ((blocks.single() as BlockNode.Paragraph).inlines.single() as InlineNode.Text).text
+
+    @Test
+    fun `replaceWithHistory coalesces same-key edits into one undo step`() {
+        val store = RichDocumentStore(docWithText("a"))
+
+        store.replaceWithHistory(docWithText("ab"), "edit text", coalesceKey = "text:p1")
+        store.replaceWithHistory(docWithText("abc"), "edit text", coalesceKey = "text:p1")
+
+        val undone = store.undo()
+        assertTrue(undone is DocumentEditResult.Success)
+        // One undo restores the state before the whole typing burst.
+        assertEquals("a", (undone as DocumentEditResult.Success).document.singleText())
+
+        val redone = store.redo()
+        assertTrue(redone is DocumentEditResult.Success)
+        assertEquals("abc", (redone as DocumentEditResult.Success).document.singleText())
+    }
+
+    @Test
+    fun `replaceWithHistory keeps different coalesce keys as separate undo steps`() {
+        val store = RichDocumentStore(docWithText("a"))
+
+        store.replaceWithHistory(docWithText("ab"), "edit text", coalesceKey = "text:p1")
+        store.replaceWithHistory(docWithText("abc"), "edit text", coalesceKey = "text:p2")
+
+        val firstUndo = store.undo()
+        assertTrue(firstUndo is DocumentEditResult.Success)
+        assertEquals("ab", (firstUndo as DocumentEditResult.Success).document.singleText())
+
+        val secondUndo = store.undo()
+        assertTrue(secondUndo is DocumentEditResult.Success)
+        assertEquals("a", (secondUndo as DocumentEditResult.Success).document.singleText())
+    }
+
+    @Test
+    fun `replaceWithHistory without coalesce key never merges`() {
+        val store = RichDocumentStore(docWithText("a"))
+
+        store.replaceWithHistory(docWithText("ab"), "edit text")
+        store.replaceWithHistory(docWithText("abc"), "edit text")
+
+        val firstUndo = store.undo()
+        assertTrue(firstUndo is DocumentEditResult.Success)
+        assertEquals("ab", (firstUndo as DocumentEditResult.Success).document.singleText())
     }
 }

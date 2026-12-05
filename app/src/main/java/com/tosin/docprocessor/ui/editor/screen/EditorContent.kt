@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -23,6 +24,7 @@ import com.tosin.docprocessor.ui.components.SelectionToolbar
 import com.tosin.docprocessor.ui.editor.DiagnosticsSummaryChip
 import com.tosin.docprocessor.ui.editor.EditorUiState
 import com.tosin.docprocessor.ui.editor.EditorViewModel
+import com.tosin.docprocessor.ui.editor.selection.DocumentSelectionController
 import com.tosin.docprocessor.ui.editor.layouts.MobileLayout
 import com.tosin.docprocessor.ui.editor.layouts.NavigationPane
 import com.tosin.docprocessor.ui.editor.layouts.print.PrintLayout
@@ -38,13 +40,20 @@ internal fun EditorContent(
 ) {
     Box(modifier = modifier) {
         val editable = uiState.editorMode == EditorMode.EDIT
+        // TODO10C C.5: one document selection controller serves both view
+        // modes; each layout supplies its own platform geometry adapter.
+        // Gesture state is transient, so a view-mode switch simply starts a
+        // fresh gesture — document selection itself lives in uiState and
+        // follows the existing setViewMode reset rules.
+        val selectionController = remember { DocumentSelectionController() }
         when (uiState.viewMode) {
             ViewMode.MOBILE -> MobileLayout(
                 viewModel = viewModel,
                 focusRequester = focusRequester,
                 isEditable = editable,
                 showFormattingMarks = uiState.showFormattingMarks,
-                showGridlines = uiState.showTableGridlines
+                showGridlines = uiState.showTableGridlines,
+                selectionController = selectionController
             )
 
             ViewMode.PRINT -> PrintLayout(
@@ -53,15 +62,22 @@ internal fun EditorContent(
                 isEditable = editable,
                 isDarkMode = isDarkTheme,
                 showObjectHandles = uiState.showObjectHandles,
-                showRuler = uiState.showRuler
+                showRuler = uiState.showRuler,
+                selectionController = selectionController
             )
         }
 
         // WF-C4/C11–C15: floating selection actions while text is selected.
         // Copy/Cut go through the rich clipboard path.
+        // TODO10D D.3: a live non-collapsed cell selection shows the same
+        // toolbar — Copy/Cut route through TableCellSelectionPolicy; the
+        // granularity buttons remain document-scoped (Phase-3 limitation).
         val activeSelection = uiState.activeSelection
+        val cellSelectionLive = uiState.tableCellSelection
+            ?.let { !com.tosin.docprocessor.domain.editor.TableCellSelectionPolicy.isCollapsed(it) }
+            ?: false
         if (uiState.editorMode == EditorMode.EDIT &&
-            activeSelection != null && !activeSelection.collapsed
+            ((activeSelection != null && !activeSelection.collapsed) || cellSelectionLive)
         ) {
             SelectionToolbar(
                 onCopy = viewModel::copySelection,

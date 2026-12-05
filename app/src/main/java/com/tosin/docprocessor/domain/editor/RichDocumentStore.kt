@@ -55,11 +55,13 @@ class RichDocumentTransactionHistory(
         lastCoalesceKey = null
         lastRecordedAt = 0L
     }
+
     fun redo(): Entry? = redo.removeLastOrNull()?.also {
         undo.addLast(it)
         lastCoalesceKey = null
         lastRecordedAt = 0L
     }
+
     fun clear() {
         undo.clear()
         redo.clear()
@@ -83,7 +85,10 @@ class RichDocumentStore(
     fun traverseBlocks(includeStories: Boolean = true): List<RichBlockLocation> =
         RichDocumentTraversal.allBlocks(document, includeStories)
 
-    fun position(blockId: StableNodeId, utf16Offset: Int): com.tosin.docprocessor.domain.document.model.DocumentPosition? {
+    fun position(
+        blockId: StableNodeId,
+        utf16Offset: Int
+    ): com.tosin.docprocessor.domain.document.model.DocumentPosition? {
         val location = RichDocumentTraversal.find(document, blockId) ?: return null
         if (utf16Offset !in 0..RichDocumentTraversal.textLength(location.block)) return null
         return com.tosin.docprocessor.domain.document.model.DocumentPosition(blockId, utf16Offset = utf16Offset)
@@ -108,7 +113,11 @@ class RichDocumentStore(
         selectionState = DocumentSelectionState(null, revision)
     }
 
-    fun replaceWithHistory(document: ParsedDocument, label: String): DocumentEditResult {
+    fun replaceWithHistory(
+        document: ParsedDocument,
+        label: String,
+        coalesceKey: String? = null
+    ): DocumentEditResult {
         val before = this.document
         if (before == document) {
             return DocumentEditResult.Failure("Rich document did not change")
@@ -117,6 +126,7 @@ class RichDocumentStore(
             id = TransactionId("replace:${revision.value + 1}"),
             revisionBefore = revision,
             operations = emptyList(),
+            coalesceKey = coalesceKey,
             label = label
         )
         val success = DocumentEditResult.Success(
@@ -140,8 +150,8 @@ class RichDocumentStore(
         val focus = current?.let { RichDocumentTraversal.find(document, it.focus.blockId) }
         val retained = current?.takeIf {
             anchor != null && focus != null &&
-                it.anchor.utf16Offset in 0..RichDocumentTraversal.textLength(anchor.block) &&
-                it.focus.utf16Offset in 0..RichDocumentTraversal.textLength(focus.block)
+                    it.anchor.utf16Offset in 0..RichDocumentTraversal.textLength(anchor.block) &&
+                    it.focus.utf16Offset in 0..RichDocumentTraversal.textLength(focus.block)
         }
         selectionState = DocumentSelectionState(retained, revision)
     }

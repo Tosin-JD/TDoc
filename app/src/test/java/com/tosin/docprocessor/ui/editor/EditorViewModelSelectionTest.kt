@@ -139,9 +139,6 @@ class EditorViewModelSelectionTest : EditorViewModelTestSupport() {
             }.map { it.id },
             elementIds
         )
-
-        viewModel.consumeSelectAllRequest()
-        assertNull(viewModel.uiState.value.pendingSelectAllElementId)
         Unit
     }
 

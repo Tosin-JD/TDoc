@@ -23,3 +23,7 @@
   poi-scratchpad) or any other document-processing library as a
   dependency. All format parsing is implemented in pure Kotlin under
   `data/parser/`.
+- Selection geometry lives only in `ui/editor/selection/` (+ print adapters
+  under `ui/editor/layouts/print/`); it is read-only — never mutate
+  `documentElements` there. Document selection state is
+  `EditorUiState.activeSelection`; cell text uses `tableCellSelection`.
